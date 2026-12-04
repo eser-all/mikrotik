@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - 100,000+ Excel & Bulk PPP Secret</title>
+  <title>WinBox Web Studio - 100,000+ Excel, Profiles & Auto-Reject Duplicate</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -465,7 +465,7 @@
     }
     .form-grid {
       display: grid;
-      grid-template-columns: 100px 1fr;
+      grid-template-columns: 105px 1fr;
       gap: 6px 8px;
       align-items: center;
       padding: 10px;
@@ -525,14 +525,14 @@
         <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
         <span>Session:</span>
         <span class="status-box" id="sessionName">admin@MikroTik</span>
-        <span id="dbBadge" class="db-pill">IndexedDB + Firebase Ready</span>
+        <span id="dbBadge" class="db-pill">Local + Firebase Sync Ready</span>
         <button class="win-btn" onclick="handleLogout()">Logout</button>
       </div>
       <div class="toolbar-right">
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">17:15:00</span>
+        <span class="status-box" id="liveTime">18:33:00</span>
       </div>
     </div>
 
@@ -575,12 +575,7 @@
             <option value="pptp">pptp</option>
           </select>
           <label>Profile:</label>
-          <select class="win-input" id="mProfile">
-            <option value="23MBps">23MBps</option>
-            <option value="24MBps">24MBps</option>
-            <option value="25Mbps">25Mbps</option>
-            <option value="default">default</option>
-          </select>
+          <select class="win-input" id="mProfile"></select>
           <label>Comment:</label>
           <input class="win-input" id="mComment" placeholder="Customer Name, Mobile, Date, Bill" />
           <label>Status:</label>
@@ -593,6 +588,30 @@
         <div style="padding: 6px 10px 10px; display:flex; justify-content:flex-end; gap:6px; border-top:1px solid #ccc;">
           <button type="submit" class="win-btn">OK</button>
           <button type="button" class="win-btn" onclick="closeSecretModal()">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New PPP Profile Modal -->
+  <div class="modal-backdrop" id="profileModal">
+    <div class="modal-box">
+      <div class="win-titlebar">
+        <span>New PPP Profile</span>
+        <div class="win-controls">
+          <button class="win-ctrl-btn" onclick="closeProfileModal()">×</button>
+        </div>
+      </div>
+      <form id="profileForm" onsubmit="saveProfileFromModal(event)">
+        <div class="form-grid">
+          <label>Profile Name:</label>
+          <input class="win-input" id="pName" required placeholder="30MBps" />
+          <label>Rate Limit:</label>
+          <input class="win-input" id="pRateLimit" required placeholder="30M/30M" />
+        </div>
+        <div style="padding: 6px 10px 10px; display:flex; justify-content:flex-end; gap:6px; border-top:1px solid #ccc;">
+          <button type="submit" class="win-btn">OK</button>
+          <button type="button" class="win-btn" onclick="closeProfileModal()">Cancel</button>
         </div>
       </form>
     </div>
@@ -648,19 +667,24 @@
       { id: "exit", label: "Exit", icon: "🚪" }
     ];
 
-    // IndexedDB Engine (100,000+ records পারসিস্টেন্ট সংরক্ষণের জন্য, localStorage limit এড়াতে)
+    // IndexedDB Engine (100,000+ records + profiles পারসিস্টেন্ট সংরক্ষণের জন্য)
     const IDB_NAME = "WinBoxPermanentDB";
     const IDB_STORE = "pppSecrets";
+    const IDB_PROFILE_STORE = "pppProfiles";
+    const LS_PROFILES_KEY = "wb_ppp_profiles_v1";
     let idbHandle = null;
 
     function openIndexedDB() {
       return new Promise((resolve) => {
         if (idbHandle) return resolve(idbHandle);
-        const req = indexedDB.open(IDB_NAME, 1);
+        const req = indexedDB.open(IDB_NAME, 2);
         req.onupgradeneeded = (e) => {
           const database = e.target.result;
           if (!database.objectStoreNames.contains(IDB_STORE)) {
             database.createObjectStore(IDB_STORE, { keyPath: "name" });
+          }
+          if (!database.objectStoreNames.contains(IDB_PROFILE_STORE)) {
+            database.createObjectStore(IDB_PROFILE_STORE, { keyPath: "name" });
           }
         };
         req.onsuccess = (e) => {
@@ -711,7 +735,57 @@
       });
     }
 
+    async function saveProfilesToLocalAndIDB(list) {
+      try {
+        localStorage.setItem(LS_PROFILES_KEY, JSON.stringify(list));
+      } catch (e) {}
+      const database = await openIndexedDB();
+      if (!database) return;
+      await new Promise((resolve) => {
+        const tx = database.transaction(IDB_PROFILE_STORE, "readwrite");
+        const store = tx.objectStore(IDB_PROFILE_STORE);
+        for (const p of list) store.put(p);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+
+    async function loadProfilesFromLocalAndIDB() {
+      const defaults = [
+        { name: "default", rateLimit: "unlimited" },
+        { name: "23MBps", rateLimit: "23M/23M" },
+        { name: "24MBps", rateLimit: "24M/24M" },
+        { name: "25Mbps", rateLimit: "25M/25M" }
+      ];
+      let combined = [...defaults];
+      try {
+        const ls = JSON.parse(localStorage.getItem(LS_PROFILES_KEY) || "[]");
+        if (Array.isArray(ls) && ls.length) combined = [...combined, ...ls];
+      } catch (e) {}
+      const database = await openIndexedDB();
+      if (database) {
+        const idbRows = await new Promise((resolve) => {
+          const tx = database.transaction(IDB_PROFILE_STORE, "readonly");
+          const req = tx.objectStore(IDB_PROFILE_STORE).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        });
+        if (idbRows.length) combined = [...combined, ...idbRows];
+      }
+      const map = new Map();
+      for (const p of combined) {
+        if (p && p.name) map.set(p.name, { name: p.name, rateLimit: p.rateLimit || "unlimited" });
+      }
+      return Array.from(map.values());
+    }
+
     let secrets = [];
+    let profiles = [
+      { name: "default", rateLimit: "unlimited" },
+      { name: "23MBps", rateLimit: "23M/23M" },
+      { name: "24MBps", rateLimit: "24M/24M" },
+      { name: "25Mbps", rateLimit: "25M/25M" }
+    ];
     let selectedNames = new Set();
     let lastAnchorIndex = -1;
     let editingOriginalName = null;
@@ -720,7 +794,7 @@
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (100,000+ Excel & Persistent DB)" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (100,000+ Excel, Profiles & Auto-Reject)" }
     ];
 
     function setBadgeStatus(text, isWarn = false) {
@@ -744,18 +818,57 @@
       return String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
     }
 
-    function mergeSecretsInMemory(incomingItems) {
-      const map = new Map();
-      for (const s of secrets) {
-        if (s && s.name) map.set(s.name, s);
+    // Duplicate & Common Name Auto-Reject ফিল্টার:
+    // ১. ইতিমধ্যে থাকা বা এই ব্যাচে আগেই আসা কোনো Name (case-insensitive) কমন হলে অটো-রিজেক্ট
+    // ২. একই Name ও একই Comment (case-insensitive) থাকলে তাও রিজেক্ট
+    function filterUniqueNonDuplicateSecrets(incomingItems, existingList, options = {}) {
+      const { allowEditName = null } = options;
+      const seenNames = new Set();
+      const seenNameCommentPairs = new Set();
+
+      for (const s of existingList) {
+        if (!s || !s.name) continue;
+        if (allowEditName && s.name.toLowerCase() === allowEditName.toLowerCase()) continue;
+        const nLower = String(s.name).trim().toLowerCase();
+        const cLower = String(s.comment || "").trim().toLowerCase();
+        seenNames.add(nLower);
+        seenNameCommentPairs.add(`${nLower}|||${cLower}`);
       }
+
+      const accepted = [];
+      let rejectedCommonName = 0;
+      let rejectedDuplicateComment = 0;
+
       for (const item of incomingItems) {
-        if (item && item.name) map.set(item.name, item);
+        if (!item || !item.name) continue;
+        const nameClean = String(item.name).trim();
+        const commentClean = String(item.comment || "").trim();
+        const nLower = nameClean.toLowerCase();
+        const cLower = commentClean.toLowerCase();
+        const pairKey = `${nLower}|||${cLower}`;
+
+        if (seenNames.has(nLower)) {
+          rejectedCommonName++;
+          continue;
+        }
+        if (seenNameCommentPairs.has(pairKey)) {
+          rejectedDuplicateComment++;
+          continue;
+        }
+
+        seenNames.add(nLower);
+        seenNameCommentPairs.add(pairKey);
+        accepted.push({
+          ...item,
+          name: nameClean,
+          comment: commentClean
+        });
       }
-      secrets = Array.from(map.values());
+
+      return { accepted, rejectedCommonName, rejectedDuplicateComment };
     }
 
-    // Shift + A শর্টকাট হ্যান্ডলার (ইনপুট ফিল্ডে টাইপ না করলে সিলেক্ট অল/আনসিলেক্ট)
+    // Shift + A শর্টকাট হ্যান্ডলার
     document.addEventListener("keydown", (e) => {
       const tag = (document.activeElement?.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
@@ -797,7 +910,9 @@
         document.getElementById("sessionName").textContent = `${user.email}@MikroTik`;
         addLog("system,info,account", `user ${user.email} logged in`);
 
-        // IndexedDB থেকে স্থায়ী ডাটা রিস্টোর করা
+        profiles = await loadProfilesFromLocalAndIDB();
+        populateProfileSelectOptions();
+
         const localSaved = await loadAllFromIndexedDB();
         if (localSaved.length > 0) {
           secrets = localSaved;
@@ -843,7 +958,7 @@
         if (val && typeof val === "object") {
           const cloudList = Object.values(val).filter((x) => x && x.name);
           if (cloudList.length > 0) {
-            mergeSecretsInMemory(cloudList);
+            secrets = cloudList;
             await saveBulkToIndexedDB(cloudList);
           }
         }
@@ -851,16 +966,48 @@
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
-        setBadgeStatus(`IndexedDB Saved (${secrets.length})`, true);
+        setBadgeStatus(`Local DB Saved (${secrets.length})`, true);
         addLog("system,error", "DB Sync Notice: " + err.message);
         refreshOpenWindows();
       });
+
+      db.ref("mikrotik/profiles").on("value", async (snap) => {
+        const val = snap.val();
+        if (val && typeof val === "object") {
+          const cloudProfs = Object.values(val).filter((p) => p && p.name);
+          if (cloudProfs.length > 0) {
+            const map = new Map();
+            for (const p of [...profiles, ...cloudProfs]) {
+              map.set(p.name, { name: p.name, rateLimit: p.rateLimit || "unlimited" });
+            }
+            profiles = Array.from(map.values());
+            await saveProfilesToLocalAndIDB(profiles);
+            populateProfileSelectOptions();
+            renderProfilesTable();
+          }
+        }
+      });
     }
 
-    async function batchSaveSecrets(items, showProgress = false) {
-      if (!Array.isArray(items) || items.length === 0) return { ok: true, count: 0 };
+    // লোকাল স্টোরে সেভ হবার সাথে সাথে Firebase-এ সিঙ্ক করা
+    async function saveNewSecretsWithAutoReject(items, showProgress = false, allowEditName = null) {
+      const { accepted, rejectedCommonName, rejectedDuplicateComment } = filterUniqueNonDuplicateSecrets(
+        items,
+        secrets,
+        { allowEditName }
+      );
 
-      const normalized = items.map((item) => ({
+      if (!accepted.length) {
+        return {
+          ok: true,
+          addedCount: 0,
+          syncedCount: 0,
+          rejectedCommonName,
+          rejectedDuplicateComment
+        };
+      }
+
+      const normalized = accepted.map((item) => ({
         name: String(item.name).trim(),
         password: String(item.password || "").trim(),
         service: item.service || "pppoe",
@@ -870,16 +1017,15 @@
         updatedAt: Date.now()
       }));
 
-      // ১. মেমরি ও IndexedDB-তে তাৎক্ষণিক স্থায়ী সেভ (100,000+ সমর্থিত)
-      mergeSecretsInMemory(normalized);
-      if (showProgress) updateProgressUI(true, `Saving ${normalized.length} users to local storage...`, 20);
+      // ধাপ ১: সাথে সাথে মেমরি ও লোকাল স্টোর (IndexedDB)-এ সেভ
+      if (showProgress) updateProgressUI(true, `Saving ${normalized.length} users to local store...`, 20);
+      secrets = [...secrets, ...normalized];
       await saveBulkToIndexedDB(normalized);
       refreshOpenWindows();
 
-      // ২. Firebase Realtime Database-এ Chunked Batch Upload
+      // ধাপ ২: সাথে সাথে Firebase Realtime Database-এ Chunked Batch সেভ
       const CHUNK_SIZE = 1000;
       let syncedCount = 0;
-
       try {
         for (let i = 0; i < normalized.length; i += CHUNK_SIZE) {
           const chunk = normalized.slice(i, i + CHUNK_SIZE);
@@ -895,27 +1041,55 @@
             updateProgressUI(true, `Syncing to Firebase: ${syncedCount} / ${normalized.length}`, pct);
           }
         }
-        setBadgeStatus(`Firebase Saved (${secrets.length})`);
+        setBadgeStatus(`Local + Firebase Saved (${secrets.length})`);
         if (showProgress) setTimeout(() => updateProgressUI(false), 1200);
-        return { ok: true, count: syncedCount };
+        return { ok: true, addedCount: normalized.length, syncedCount, rejectedCommonName, rejectedDuplicateComment };
       } catch (err) {
-        console.error("Batch Firebase save error:", err);
+        console.error("Firebase sync error:", err);
         setBadgeStatus(`Local Saved (${secrets.length}) - Check Firebase Rules`, true);
         addLog("system,error", "Firebase Sync Warning: " + err.message);
         if (showProgress) setTimeout(() => updateProgressUI(false), 1500);
-        return { ok: false, count: syncedCount, error: err.message };
+        return { ok: false, addedCount: normalized.length, syncedCount, rejectedCommonName, rejectedDuplicateComment, error: err.message };
       }
     }
 
-    async function upsertSecret(item) {
-      return await batchSaveSecrets([item], false);
+    // বিদ্যমান রেকর্ড আপডেট/Disable/Enable করার জন্য (Local + Firebase সাথে সাথে)
+    async function updateExistingSecretsInPlace(updatedList, showProgress = false) {
+      if (!updatedList.length) return;
+      const mapByName = new Map(updatedList.map((u) => [u.name, { ...u, updatedAt: Date.now() }]));
+      secrets = secrets.map((s) => (mapByName.has(s.name) ? mapByName.get(s.name) : s));
+      await saveBulkToIndexedDB(Array.from(mapByName.values()));
+      refreshOpenWindows();
+
+      const CHUNK_SIZE = 1000;
+      const arr = Array.from(mapByName.values());
+      try {
+        for (let i = 0; i < arr.length; i += CHUNK_SIZE) {
+          const chunk = arr.slice(i, i + CHUNK_SIZE);
+          const updates = {};
+          for (const rec of chunk) {
+            const key = sanitizeKey(rec.name);
+            if (key) updates["mikrotik/pppSecrets/" + key] = rec;
+          }
+          await db.ref().update(updates);
+          if (showProgress) {
+            updateProgressUI(true, `Updating Firebase: ${Math.min(i + CHUNK_SIZE, arr.length)} / ${arr.length}`, Math.round(((i + chunk.length) / arr.length) * 100));
+          }
+        }
+        setBadgeStatus(`Local + Firebase Saved (${secrets.length})`);
+        if (showProgress) setTimeout(() => updateProgressUI(false), 1000);
+      } catch (err) {
+        addLog("system,error", "Update Sync Error: " + err.message);
+      }
     }
 
-    async function removeMultipleSecretsByNames(namesList) {
+    async function removeMultipleSecretsByNames(namesList, pushToUndo = true) {
       if (!namesList.length) return;
       const nameSet = new Set(namesList);
-      const removedItems = secrets.filter((s) => nameSet.has(s.name));
-      undoStack.push(...removedItems);
+      if (pushToUndo) {
+        const removedItems = secrets.filter((s) => nameSet.has(s.name));
+        undoStack.push(...removedItems);
+      }
 
       secrets = secrets.filter((s) => !nameSet.has(s.name));
       namesList.forEach((n) => selectedNames.delete(n));
@@ -933,14 +1107,73 @@
           }
           await db.ref().update(updates);
         }
-        setBadgeStatus(`Firebase Saved (${secrets.length})`);
+        setBadgeStatus(`Local + Firebase Saved (${secrets.length})`);
       } catch (err) {
         console.error("Batch delete error:", err);
         addLog("system,error", "Cloud Delete Warning: " + err.message);
       }
     }
 
-    // Excel (.xlsx, .xls, .csv) 100,000+ ইউজার আপলোড ফাংশন
+    // New Profile ফাংশনসমূহ
+    function openProfileModal() {
+      document.getElementById("pName").value = "";
+      document.getElementById("pRateLimit").value = "";
+      document.getElementById("profileModal").style.display = "flex";
+    }
+
+    function closeProfileModal() {
+      document.getElementById("profileModal").style.display = "none";
+    }
+
+    async function saveProfileFromModal(e) {
+      e.preventDefault();
+      const nameVal = document.getElementById("pName").value.trim();
+      const rateVal = document.getElementById("pRateLimit").value.trim() || "unlimited";
+      if (!nameVal) return alert("Profile Name দিন।");
+
+      if (profiles.some((p) => p.name.toLowerCase() === nameVal.toLowerCase())) {
+        return alert(`"${nameVal}" প্রোফাইলটি ইতিমধ্যে রয়েছে।`);
+      }
+
+      const newProf = { name: nameVal, rateLimit: rateVal };
+      profiles = [...profiles, newProf];
+      await saveProfilesToLocalAndIDB(profiles);
+      populateProfileSelectOptions();
+      renderProfilesTable();
+
+      try {
+        await db.ref("mikrotik/profiles/" + sanitizeKey(nameVal)).set(newProf);
+        setBadgeStatus(`Profile ${nameVal} Saved`);
+      } catch (err) {
+        addLog("system,error", "Profile Firebase Sync Warning: " + err.message);
+      }
+
+      addLog("ppp,info", `New profile added: ${nameVal} (${rateVal})`);
+      closeProfileModal();
+    }
+
+    function populateProfileSelectOptions(selectedVal = null) {
+      const sel = document.getElementById("mProfile");
+      if (!sel) return;
+      sel.innerHTML = profiles
+        .map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} (${escapeHtml(p.rateLimit)})</option>`)
+        .join("");
+      if (selectedVal && profiles.some((p) => p.name === selectedVal)) {
+        sel.value = selectedVal;
+      } else if (profiles.some((p) => p.name === "23MBps")) {
+        sel.value = "23MBps";
+      }
+    }
+
+    function renderProfilesTable() {
+      const tbody = document.getElementById("pppProfilesTbody");
+      if (!tbody) return;
+      tbody.innerHTML = profiles
+        .map((p) => `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.rateLimit || "unlimited")}</td></tr>`)
+        .join("");
+    }
+
+    // Excel (.xlsx, .xls, .csv) 100,000+ ইউজার আপলোড ফাংশন (Auto-Reject Duplicate Name & Comment)
     function triggerExcelUpload() {
       openWindow("ppp");
       const inp = document.getElementById("excelFileInput");
@@ -977,13 +1210,11 @@
 
           for (let i = 0; i < rows.length; i++) {
             const r = rows[i];
-            // কলাম হেডার কেস-ইনসেনসিটিভভাবে খোঁজা
             const norm = {};
             for (const k of Object.keys(r)) {
               norm[k.trim().toLowerCase()] = String(r[k] ?? "").trim();
             }
 
-            // যদি কোনো কলামে পুরো MikroTik 'add ...' কমান্ড থাকে তবে সেটিও পার্স করা
             const rawCmd = norm["command"] || norm["script"] || norm["mikrotik"] || "";
             if (rawCmd && /name\s*=/.test(rawCmd)) {
               const fromCmd = parseMikrotikCommands(rawCmd);
@@ -1011,9 +1242,15 @@
             return alert("Excel ফাইলে 'name' বা 'username' কলাম পাওয়া যায়নি।");
           }
 
-          const res = await batchSaveSecrets(parsedSecrets, true);
-          addLog("ppp,info", `Excel imported ${parsedSecrets.length} users (Total: ${secrets.length})`);
-          alert(`সফলভাবে ${parsedSecrets.length} জন ইউজার আপলোড হয়েছে! (মোট ইউজার: ${secrets.length})`);
+          const res = await saveNewSecretsWithAutoReject(parsedSecrets, true);
+          const totalRejected = res.rejectedCommonName + res.rejectedDuplicateComment;
+          addLog("ppp,info", `Excel imported ${res.addedCount} new users, auto-rejected ${totalRejected} duplicates (Total: ${secrets.length})`);
+          alert(
+            `সফলভাবে ${res.addedCount} জন নতুন ইউজার সেভ হয়েছে!\n` +
+            `অটো-রিজেক্ট (কমন Name): ${res.rejectedCommonName}\n` +
+            `অটো-রিজেক্ট (একই Name + Comment): ${res.rejectedDuplicateComment}\n` +
+            `মোট স্থায়ী ইউজার: ${secrets.length}`
+          );
         } catch (err) {
           console.error(err);
           updateProgressUI(false);
@@ -1219,7 +1456,7 @@
       win.addEventListener("mousedown", () => bringToFront(win));
 
       if (type === "ppp") {
-        win.style.left = "12px"; win.style.top = "12px"; win.style.width = "840px"; win.style.height = "420px";
+        win.style.left = "12px"; win.style.top = "12px"; win.style.width = "860px"; win.style.height = "430px";
         win.innerHTML = buildPPPWindowHTML();
       } else if (type === "terminal") {
         win.style.left = "60px"; win.style.top = "60px"; win.style.width = "720px"; win.style.height = "370px";
@@ -1303,14 +1540,17 @@
             </div>
             <div class="win-footer-bar">
               <span id="pppCountText">0 items</span>
-              <span>Tip: Click / Ctrl+Click / Shift+Click / Shift+A to Select</span>
+              <span>Auto-Reject Common Name &amp; Duplicate | Shift+A Select All</span>
             </div>
           </div>
-          <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
+          <div id="ppp-tab-profiles" style="display:none;flex:1;flex-direction:column;overflow:hidden;">
+            <div class="win-subbar">
+              <button class="win-btn" onclick="openProfileModal()">➕ New Profile</button>
+            </div>
             <div class="table-container">
               <table class="wb-table">
                 <thead><tr><th>Name</th><th>Rate Limit</th></tr></thead>
-                <tbody><tr><td>default</td><td>unlimited</td></tr><tr><td>23MBps</td><td>23M/23M</td></tr><tr><td>24MBps</td><td>24M/24M</td></tr><tr><td>25Mbps</td><td>25M/25M</td></tr></tbody>
+                <tbody id="pppProfilesTbody"></tbody>
               </table>
             </div>
           </div>
@@ -1332,12 +1572,13 @@
         const pane = document.getElementById("ppp-tab-" + t);
         if (pane) pane.style.display = t === tabName ? "flex" : "none";
       });
+      if (tabName === "profiles") renderProfilesTable();
     }
 
     function buildTerminalWindowHTML() {
       return `
         <div class="win-titlebar" ondblclick="toggleMaximizeWindow('terminal')">
-          <span>Terminal - admin@MikroTik (Bulk Ready)</span>
+          <span>Terminal - admin@MikroTik (Bulk &amp; Auto-Reject Ready)</span>
           ${winTitleControls("terminal", "Terminal")}
         </div>
         <div class="win-body" style="padding:2px;">
@@ -1348,7 +1589,7 @@
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Supports 3,000+ & 100,000+ PPP secrets)
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Auto-rejects common Name &amp; duplicate Name+Comment)
 Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
@@ -1408,7 +1649,6 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       if (!tbody) return;
       const filtered = getFilteredSecrets();
 
-      // 100,000+ ইউজার থাকলেও ব্রাউজার স্মুথ রাখতে প্রথম 1000 দৃশ্যমান রো রেন্ডার করা (সার্চ ও সিলেক্ট অল পুরো ডাটায় কাজ করবে)
       const displayList = filtered.slice(0, 1000);
       tbody.innerHTML = displayList.map((s, idx) => {
         const isDisabled = s.disabled === "yes";
@@ -1456,16 +1696,20 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
 
     function refreshOpenWindows() {
       renderPPPTable();
+      renderProfilesTable();
       renderLogTable();
     }
 
     function openSecretModal(existing = null) {
+      populateProfileSelectOptions(existing ? (existing.profile || "23MBps") : null);
       editingOriginalName = existing ? existing.name : null;
       document.getElementById("modalTitle").textContent = existing ? `PPP Secret <${existing.name}>` : "New PPP Secret";
       document.getElementById("mName").value = existing ? existing.name : "";
       document.getElementById("mPassword").value = existing ? existing.password : "";
       document.getElementById("mService").value = existing ? (existing.service || "pppoe") : "pppoe";
-      document.getElementById("mProfile").value = existing ? (existing.profile || "23MBps") : "23MBps";
+      if (existing && existing.profile) {
+        document.getElementById("mProfile").value = existing.profile;
+      }
       document.getElementById("mComment").value = existing ? (existing.comment || "") : "";
       document.getElementById("mDisabled").checked = existing ? existing.disabled === "yes" : true;
       document.getElementById("secretModal").style.display = "flex";
@@ -1490,6 +1734,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       e.preventDefault();
       const nameVal = document.getElementById("mName").value.trim();
       const passVal = document.getElementById("mPassword").value.trim();
+      const commentVal = document.getElementById("mComment").value.trim();
       if (!nameVal || !passVal) return alert("Name এবং Password দিন।");
 
       const item = {
@@ -1497,36 +1742,40 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         password: passVal,
         service: document.getElementById("mService").value,
         profile: document.getElementById("mProfile").value,
-        comment: document.getElementById("mComment").value.trim(),
+        comment: commentVal,
         disabled: document.getElementById("mDisabled").checked ? "yes" : "no"
       };
 
-      if (editingOriginalName && editingOriginalName !== item.name) {
-        await removeMultipleSecretsByNames([editingOriginalName]);
+      if (editingOriginalName) {
+        await removeMultipleSecretsByNames([editingOriginalName], false);
       }
-      await upsertSecret(item);
+
+      const res = await saveNewSecretsWithAutoReject([item], false);
+      if (res.addedCount === 0) {
+        alert(`"${nameVal}" Name বা একই Name+Comment আগে থেকেই থাকায় অটো-রিজেক্ট করা হয়েছে!`);
+        return;
+      }
+
       selectedNames.clear();
       selectedNames.add(item.name);
       openWindow("ppp");
       renderPPPTable();
-      addLog("ppp,info", `secret ${item.name} saved permanently`);
+      addLog("ppp,info", `secret ${item.name} saved to Local + Firebase`);
       closeSecretModal();
     }
 
-    // একক Remove বাটন
     async function deleteSelectedSecret() {
       const list = Array.from(selectedNames);
       if (!list.length) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
-      await removeMultipleSecretsByNames([list[0]]);
+      await removeMultipleSecretsByNames([list[0]], true);
       addLog("ppp,info", `secret ${list[0]} removed`);
     }
 
-    // Select Remove বাটন (এক বা একাধিক সিলেক্ট করা সব ইউজার ডিলিট)
     async function deleteSelectedMultiple() {
       const list = Array.from(selectedNames);
       if (!list.length) return alert("ডিলিট করার জন্য কমপক্ষে একটি ইউজার সিলেক্ট করুন (অথবা Shift+A চাপুন)।");
       if (!confirm(`আপনি কি সিলেক্ট করা ${list.length} টি ইউজার স্থায়ীভাবে ডিলিট করতে চান?`)) return;
-      await removeMultipleSecretsByNames(list);
+      await removeMultipleSecretsByNames(list, true);
       addLog("ppp,info", `Select Remove: ${list.length} secret(s) removed`);
     }
 
@@ -1537,14 +1786,14 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       const updated = secrets
         .filter((s) => nameSet.has(s.name))
         .map((s) => ({ ...s, disabled: state }));
-      await batchSaveSecrets(updated, updated.length > 500);
+      await updateExistingSecretsInPlace(updated, updated.length > 500);
       addLog("ppp,info", `${updated.length} secret(s) set disabled=${state}`);
     }
 
     async function undoAction() {
       if (!undoStack.length) return addLog("system,info", "Nothing to undo");
       const batch = undoStack.splice(0, undoStack.length);
-      await batchSaveSecrets(batch, batch.length > 500);
+      await saveNewSecretsWithAutoReject(batch, batch.length > 500);
       addLog("system,info", `Restored ${batch.length} secret(s)`);
     }
 
@@ -1584,12 +1833,17 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
 
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
-        appendTerm(`Parsing & saving ${parsed.length} PPP secret(s)...`, "#ffff55");
+        appendTerm(`Parsing ${parsed.length} entry(s) with auto-duplicate check...`, "#ffff55");
         openWindow("ppp");
-        const res = await batchSaveSecrets(parsed, parsed.length > 200);
+        const res = await saveNewSecretsWithAutoReject(parsed, parsed.length > 200);
         renderPPPTable();
-        appendTerm(`Done: ${parsed.length} secret(s) saved permanently (${res.count} synced to Firebase). Total: ${secrets.length}.`, "#55ff55");
-        addLog("ppp,info", `${parsed.length} secret(s) uploaded via Terminal (Total: ${secrets.length})`);
+        const rejectedTotal = res.rejectedCommonName + res.rejectedDuplicateComment;
+        appendTerm(
+          `Saved ${res.addedCount} new secret(s) to Local + Firebase (${res.syncedCount} synced). ` +
+          `Auto-rejected: ${rejectedTotal} (Common Name: ${res.rejectedCommonName}, Duplicate Name+Comment: ${res.rejectedDuplicateComment}). Total: ${secrets.length}.`,
+          "#55ff55"
+        );
+        addLog("ppp,info", `Terminal: +${res.addedCount} saved, ${rejectedTotal} duplicate/common rejected (Total: ${secrets.length})`);
         return;
       }
       appendTerm(`syntax error: could not parse 'add ... name=...' entries.`, "#ff5555");
