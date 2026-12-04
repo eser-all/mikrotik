@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - 3000+ Bulk PPP Secret & Terminal</title>
+  <title>WinBox Web Studio - 100,000+ Excel & Bulk PPP Secret</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -254,8 +254,8 @@
       box-shadow: 2px 2px 8px rgba(0,0,0,0.35);
       display: flex;
       flex-direction: column;
-      min-width: 300px;
-      min-height: 180px;
+      min-width: 320px;
+      min-height: 200px;
     }
     .win-window.maximized {
       left: 0 !important;
@@ -370,6 +370,7 @@
       font-weight: normal;
       position: sticky;
       top: 0;
+      z-index: 2;
     }
     table.wb-table td {
       padding: 3px 6px;
@@ -380,6 +381,31 @@
     table.wb-table tr.disabled-row td { color: #888; font-style: italic; }
     table.wb-table tr.selected-row { background: var(--selection-bg) !important; color: #fff !important; }
     table.wb-table tr.selected-row td { color: #fff !important; }
+
+    .progress-strip {
+      display: none;
+      background: #e9ecef;
+      border: 1px solid var(--win-border-dark);
+      padding: 3px 6px;
+      margin-bottom: 5px;
+      font-size: 11px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .progress-bar-outer {
+      flex: 1;
+      height: 10px;
+      background: #fff;
+      border: 1px solid #808080;
+      overflow: hidden;
+    }
+    .progress-bar-inner {
+      height: 100%;
+      width: 0%;
+      background: #0a246a;
+      transition: width 0.1s linear;
+    }
 
     .term-screen {
       flex: 1;
@@ -429,7 +455,7 @@
       z-index: 9999;
     }
     .modal-box {
-      width: 390px;
+      width: 400px;
       max-width: 95vw;
       background: var(--win-bg);
       border-top: 2px solid #fff;
@@ -451,6 +477,8 @@
       color: #333;
       display: flex;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
     }
   </style>
 </head>
@@ -474,7 +502,7 @@
           <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
-          <span style="font-size:11px;color:#444;">3000+ Bulk & Permanent DB</span>
+          <span style="font-size:11px;color:#444;">100,000+ Excel & Permanent DB</span>
           <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
         </div>
       </form>
@@ -487,6 +515,7 @@
       <span onclick="openWindow('ppp')">Session</span>
       <span onclick="openWindow('terminal')">Terminal</span>
       <span onclick="openWindow('log')">Log</span>
+      <span onclick="triggerExcelUpload()">Import Excel (100k+)</span>
     </div>
 
     <div class="top-toolbar">
@@ -496,14 +525,14 @@
         <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
         <span>Session:</span>
         <span class="status-box" id="sessionName">admin@MikroTik</span>
-        <span id="dbBadge" class="db-pill">Firebase Syncing...</span>
+        <span id="dbBadge" class="db-pill">IndexedDB + Firebase Ready</span>
         <button class="win-btn" onclick="handleLogout()">Logout</button>
       </div>
       <div class="toolbar-right">
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">16:30:00</span>
+        <span class="status-box" id="liveTime">17:15:00</span>
       </div>
     </div>
 
@@ -519,6 +548,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Hidden Excel File Input -->
+  <input type="file" id="excelFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleExcelFileSelected(event)" />
 
   <!-- New / Edit PPP Secret Modal -->
   <div class="modal-backdrop" id="secretModal">
@@ -565,6 +597,9 @@
       </form>
     </div>
   </div>
+
+  <!-- SheetJS for Excel (.xlsx / .xls / .csv) 100,000+ rows -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
   <!-- Firebase Compat SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -613,16 +648,79 @@
       { id: "exit", label: "Exit", icon: "🚪" }
     ];
 
-    const STORAGE_KEY = "wb_permanent_ppp_secrets_v2";
+    // IndexedDB Engine (100,000+ records পারসিস্টেন্ট সংরক্ষণের জন্য, localStorage limit এড়াতে)
+    const IDB_NAME = "WinBoxPermanentDB";
+    const IDB_STORE = "pppSecrets";
+    let idbHandle = null;
+
+    function openIndexedDB() {
+      return new Promise((resolve) => {
+        if (idbHandle) return resolve(idbHandle);
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const database = e.target.result;
+          if (!database.objectStoreNames.contains(IDB_STORE)) {
+            database.createObjectStore(IDB_STORE, { keyPath: "name" });
+          }
+        };
+        req.onsuccess = (e) => {
+          idbHandle = e.target.result;
+          resolve(idbHandle);
+        };
+        req.onerror = () => resolve(null);
+      });
+    }
+
+    async function loadAllFromIndexedDB() {
+      const database = await openIndexedDB();
+      if (!database) return [];
+      return new Promise((resolve) => {
+        const tx = database.transaction(IDB_STORE, "readonly");
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve([]);
+      });
+    }
+
+    async function saveBulkToIndexedDB(records) {
+      const database = await openIndexedDB();
+      if (!database || !records.length) return;
+      const CHUNK = 5000;
+      for (let i = 0; i < records.length; i += CHUNK) {
+        const slice = records.slice(i, i + CHUNK);
+        await new Promise((resolve) => {
+          const tx = database.transaction(IDB_STORE, "readwrite");
+          const store = tx.objectStore(IDB_STORE);
+          for (const rec of slice) store.put(rec);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      }
+    }
+
+    async function deleteNamesFromIndexedDB(names) {
+      const database = await openIndexedDB();
+      if (!database || !names.length) return;
+      await new Promise((resolve) => {
+        const tx = database.transaction(IDB_STORE, "readwrite");
+        const store = tx.objectStore(IDB_STORE);
+        for (const n of names) store.delete(n);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+
     let secrets = [];
-    let selectedSecretName = null;
+    let selectedNames = new Set();
+    let lastAnchorIndex = -1;
     let editingOriginalName = null;
     let undoStack = [];
     let safeMode = false;
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web started (3000+ Bulk & Persistent Mode)" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (100,000+ Excel & Persistent DB)" }
     ];
 
     function setBadgeStatus(text, isWarn = false) {
@@ -632,30 +730,21 @@
       badge.classList.toggle("warn", isWarn);
     }
 
-    function readLocalSecrets() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed : Object.values(parsed);
-      } catch (e) {
-        return [];
-      }
-    }
-
-    function writeLocalSecrets(list) {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-      } catch (e) {
-        console.error("LocalStorage quota/write error:", e);
-      }
+    function updateProgressUI(visible, text = "", percent = 0) {
+      const bar = document.getElementById("pppProgressStrip");
+      const label = document.getElementById("pppProgressText");
+      const fill = document.getElementById("pppProgressFill");
+      if (!bar) return;
+      bar.style.display = visible ? "flex" : "none";
+      if (label) label.textContent = text;
+      if (fill) fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
     }
 
     function sanitizeKey(name) {
       return String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
     }
 
-    function mergeAndPersistList(incomingItems) {
+    function mergeSecretsInMemory(incomingItems) {
       const map = new Map();
       for (const s of secrets) {
         if (s && s.name) map.set(s.name, s);
@@ -664,21 +753,55 @@
         if (item && item.name) map.set(item.name, item);
       }
       secrets = Array.from(map.values());
-      writeLocalSecrets(secrets);
-      refreshOpenWindows();
     }
 
-    auth.onAuthStateChanged((user) => {
+    // Shift + A শর্টকাট হ্যান্ডলার (ইনপুট ফিল্ডে টাইপ না করলে সিলেক্ট অল/আনসিলেক্ট)
+    document.addEventListener("keydown", (e) => {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (e.shiftKey && (e.key === "A" || e.key === "a")) {
+        e.preventDefault();
+        toggleSelectAllFiltered();
+      }
+    });
+
+    function getFilteredSecrets() {
+      const q = (document.getElementById("pppSearch")?.value || "").toLowerCase();
+      if (!q) return secrets;
+      return secrets.filter(
+        (s) =>
+          (s.name || "").toLowerCase().includes(q) ||
+          (s.comment || "").toLowerCase().includes(q) ||
+          (s.profile || "").toLowerCase().includes(q)
+      );
+    }
+
+    function toggleSelectAllFiltered() {
+      const filtered = getFilteredSecrets();
+      if (!filtered.length) return;
+      const allSelected = filtered.every((s) => selectedNames.has(s.name));
+      if (allSelected) {
+        filtered.forEach((s) => selectedNames.delete(s.name));
+        addLog("ppp,info", `Deselected ${filtered.length} secret(s)`);
+      } else {
+        filtered.forEach((s) => selectedNames.add(s.name));
+        addLog("ppp,info", `Selected ${filtered.length} secret(s) (Shift+A)`);
+      }
+      renderPPPTable();
+    }
+
+    auth.onAuthStateChanged(async (user) => {
       if (user) {
         document.getElementById("loginScreen").style.display = "none";
         document.getElementById("appWrapper").style.display = "flex";
         document.getElementById("sessionName").textContent = `${user.email}@MikroTik`;
         addLog("system,info,account", `user ${user.email} logged in`);
 
-        // রিলোডের পর প্রথমে লোকাল পারসিস্টেন্ট ডাটা লোড করে টেবিল দেখানো
-        const cached = readLocalSecrets();
-        if (cached.length > 0) {
-          secrets = cached;
+        // IndexedDB থেকে স্থায়ী ডাটা রিস্টোর করা
+        const localSaved = await loadAllFromIndexedDB();
+        if (localSaved.length > 0) {
+          secrets = localSaved;
+          setBadgeStatus(`Local + Cloud Ready (${secrets.length})`);
           refreshOpenWindows();
         }
 
@@ -715,33 +838,26 @@
       if (dbSubscribed) return;
       dbSubscribed = true;
 
-      db.ref("mikrotik/pppSecrets").on("value", (snap) => {
+      db.ref("mikrotik/pppSecrets").on("value", async (snap) => {
         const val = snap.val();
         if (val && typeof val === "object") {
           const cloudList = Object.values(val).filter((x) => x && x.name);
-          // ক্লাউডে ডাটা থাকলে সেটাই প্রধান উৎস, না থাকলে লোকাল ব্যাকআপ ধরে রাখা
           if (cloudList.length > 0) {
-            secrets = cloudList;
-            writeLocalSecrets(secrets);
-          } else if (secrets.length > 0) {
-            // লোকাল ডাটা ক্লাউডে ব্যাকআপ পুশ করা
-            batchSaveSecretsToFirebase(secrets);
+            mergeSecretsInMemory(cloudList);
+            await saveBulkToIndexedDB(cloudList);
           }
-          setBadgeStatus(`Firebase Connected (${secrets.length})`);
-        } else {
-          setBadgeStatus(`Firebase Connected (${secrets.length})`);
         }
+        setBadgeStatus(`Saved Permanently (${secrets.length})`);
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
-        setBadgeStatus("Firebase Read Blocked (Local Active)", true);
-        addLog("system,error", "DB Read Error: " + err.message);
+        setBadgeStatus(`IndexedDB Saved (${secrets.length})`, true);
+        addLog("system,error", "DB Sync Notice: " + err.message);
         refreshOpenWindows();
       });
     }
 
-    // 3000+ ইউজারের জন্য Chunked Batch Update (Firebase-এ দ্রুত ও নির্ভরযোগ্যভাবে সেভ করতে)
-    async function batchSaveSecretsToFirebase(items) {
+    async function batchSaveSecrets(items, showProgress = false) {
       if (!Array.isArray(items) || items.length === 0) return { ok: true, count: 0 };
 
       const normalized = items.map((item) => ({
@@ -754,10 +870,14 @@
         updatedAt: Date.now()
       }));
 
-      // তাৎক্ষণিক স্টেট ও লোকাল স্টোরেজে আপডেট
-      mergeAndPersistList(normalized);
+      // ১. মেমরি ও IndexedDB-তে তাৎক্ষণিক স্থায়ী সেভ (100,000+ সমর্থিত)
+      mergeSecretsInMemory(normalized);
+      if (showProgress) updateProgressUI(true, `Saving ${normalized.length} users to local storage...`, 20);
+      await saveBulkToIndexedDB(normalized);
+      refreshOpenWindows();
 
-      const CHUNK_SIZE = 500;
+      // ২. Firebase Realtime Database-এ Chunked Batch Upload
+      const CHUNK_SIZE = 1000;
       let syncedCount = 0;
 
       try {
@@ -766,54 +886,164 @@
           const updates = {};
           for (const rec of chunk) {
             const key = sanitizeKey(rec.name);
-            if (key) {
-              updates["mikrotik/pppSecrets/" + key] = rec;
-            }
+            if (key) updates["mikrotik/pppSecrets/" + key] = rec;
           }
           await db.ref().update(updates);
           syncedCount += chunk.length;
+          if (showProgress) {
+            const pct = 20 + Math.round((syncedCount / normalized.length) * 80);
+            updateProgressUI(true, `Syncing to Firebase: ${syncedCount} / ${normalized.length}`, pct);
+          }
         }
         setBadgeStatus(`Firebase Saved (${secrets.length})`);
+        if (showProgress) setTimeout(() => updateProgressUI(false), 1200);
         return { ok: true, count: syncedCount };
       } catch (err) {
         console.error("Batch Firebase save error:", err);
-        setBadgeStatus("Firebase Write Denied (Local Saved)", true);
-        addLog("system,error", "Firebase Batch Save Failed: " + err.message);
+        setBadgeStatus(`Local Saved (${secrets.length}) - Check Firebase Rules`, true);
+        addLog("system,error", "Firebase Sync Warning: " + err.message);
+        if (showProgress) setTimeout(() => updateProgressUI(false), 1500);
         return { ok: false, count: syncedCount, error: err.message };
       }
     }
 
     async function upsertSecret(item) {
-      return await batchSaveSecretsToFirebase([item]);
+      return await batchSaveSecrets([item], false);
     }
 
-    async function removeSecretByName(name) {
-      secrets = secrets.filter((s) => s.name !== name);
-      writeLocalSecrets(secrets);
+    async function removeMultipleSecretsByNames(namesList) {
+      if (!namesList.length) return;
+      const nameSet = new Set(namesList);
+      const removedItems = secrets.filter((s) => nameSet.has(s.name));
+      undoStack.push(...removedItems);
+
+      secrets = secrets.filter((s) => !nameSet.has(s.name));
+      namesList.forEach((n) => selectedNames.delete(n));
+      await deleteNamesFromIndexedDB(namesList);
       refreshOpenWindows();
 
-      const key = sanitizeKey(name);
+      const CHUNK_SIZE = 1000;
       try {
-        await db.ref("mikrotik/pppSecrets/" + key).remove();
+        for (let i = 0; i < namesList.length; i += CHUNK_SIZE) {
+          const chunk = namesList.slice(i, i + CHUNK_SIZE);
+          const updates = {};
+          for (const n of chunk) {
+            const key = sanitizeKey(n);
+            if (key) updates["mikrotik/pppSecrets/" + key] = null;
+          }
+          await db.ref().update(updates);
+        }
+        setBadgeStatus(`Firebase Saved (${secrets.length})`);
       } catch (err) {
-        console.error("Remove error:", err);
-        addLog("system,error", "Remove Failed: " + err.message);
+        console.error("Batch delete error:", err);
+        addLog("system,error", "Cloud Delete Warning: " + err.message);
       }
     }
 
-    // 3,000+ লাইনের multi-line বা single-line MikroTik PPP secret কমান্ড পার্সার
+    // Excel (.xlsx, .xls, .csv) 100,000+ ইউজার আপলোড ফাংশন
+    function triggerExcelUpload() {
+      openWindow("ppp");
+      const inp = document.getElementById("excelFileInput");
+      if (inp) {
+        inp.value = "";
+        inp.click();
+      }
+    }
+
+    function handleExcelFileSelected(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      openWindow("ppp");
+      updateProgressUI(true, `Reading Excel file "${file.name}"...`, 5);
+      addLog("ppp,info", `Reading Excel file: ${file.name}`);
+
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = XLSX.read(data, { type: "array", dense: true });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const rows = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+
+          if (!rows.length) {
+            updateProgressUI(false);
+            return alert("Excel শীটে কোনো ডাটা পাওয়া যায়নি।");
+          }
+
+          updateProgressUI(true, `Processing ${rows.length} rows from Excel...`, 15);
+          const parsedSecrets = [];
+
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            // কলাম হেডার কেস-ইনসেনসিটিভভাবে খোঁজা
+            const norm = {};
+            for (const k of Object.keys(r)) {
+              norm[k.trim().toLowerCase()] = String(r[k] ?? "").trim();
+            }
+
+            // যদি কোনো কলামে পুরো MikroTik 'add ...' কমান্ড থাকে তবে সেটিও পার্স করা
+            const rawCmd = norm["command"] || norm["script"] || norm["mikrotik"] || "";
+            if (rawCmd && /name\s*=/.test(rawCmd)) {
+              const fromCmd = parseMikrotikCommands(rawCmd);
+              if (fromCmd.length) {
+                parsedSecrets.push(...fromCmd);
+                continue;
+              }
+            }
+
+            const name = norm["name"] || norm["username"] || norm["user"] || norm["id"] || norm["pppoe"] || "";
+            if (!name) continue;
+
+            const password = norm["password"] || norm["pass"] || norm["secret"] || norm["pin"] || "123456";
+            const service = norm["service"] || "pppoe";
+            const profile = norm["profile"] || norm["package"] || norm["plan"] || "default";
+            const comment = norm["comment"] || norm["note"] || norm["address"] || norm["customer"] || "";
+            const disRaw = (norm["disabled"] || norm["status"] || "").toLowerCase();
+            const disabled = (disRaw === "yes" || disRaw === "true" || disRaw === "1" || disRaw === "disabled") ? "yes" : "no";
+
+            parsedSecrets.push({ name, password, service, profile, comment, disabled });
+          }
+
+          if (!parsedSecrets.length) {
+            updateProgressUI(false);
+            return alert("Excel ফাইলে 'name' বা 'username' কলাম পাওয়া যায়নি।");
+          }
+
+          const res = await batchSaveSecrets(parsedSecrets, true);
+          addLog("ppp,info", `Excel imported ${parsedSecrets.length} users (Total: ${secrets.length})`);
+          alert(`সফলভাবে ${parsedSecrets.length} জন ইউজার আপলোড হয়েছে! (মোট ইউজার: ${secrets.length})`);
+        } catch (err) {
+          console.error(err);
+          updateProgressUI(false);
+          alert("Excel ফাইল পড়তে সমস্যা হয়েছে: " + err.message);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function downloadSampleExcelTemplate() {
+      const sampleRows = [
+        { name: "em385", password: "385385", service: "pppoe", profile: "23MBps", disabled: "yes", comment: "Sathi Jomir ali school goli 01919918388" },
+        { name: "em386", password: "386386", service: "pppoe", profile: "25Mbps", disabled: "no", comment: "Tareq Memborbari 01675244148 Bill-700" }
+      ];
+      const ws = XLSX.utils.json_to_sheet(sampleRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "PPP_Secrets");
+      XLSX.writeFile(wb, "ppp-secrets-sample.xlsx");
+    }
+
+    // 3,000+ ও 100,000+ MikroTik PPP secret কমান্ড পার্সার
     function parseMikrotikCommands(raw) {
       if (!raw || typeof raw !== "string") return [];
       const text = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-
-      // যেখানে 'add ' শুরু হচ্ছে সেখানে নতুন কমান্ড ব্লক হিসেবে ভাগ করা (শব্দ বা লাইনের শুরুতে)
       const parts = text.split(/(?:^|\s+)add(?=\s+)/gi);
       const parsed = [];
 
       for (let i = 0; i < parts.length; i++) {
         const chunk = parts[i].trim();
         if (!chunk) continue;
-        // প্রথম অংশটি যদি 'add ' ছাড়া শুরু হয় (যেমন ইউজার শুধু name=... দিয়ে শুরু করলে), তাও চেক করা
         const hasAddPrefix = i > 0 || /^add\b/i.test(chunk);
         const body = chunk.replace(/^add\s+/i, "").replace(/\n+/g, " ").trim();
         if (!body) continue;
@@ -989,7 +1219,7 @@
       win.addEventListener("mousedown", () => bringToFront(win));
 
       if (type === "ppp") {
-        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "760px"; win.style.height = "400px";
+        win.style.left = "12px"; win.style.top = "12px"; win.style.width = "840px"; win.style.height = "420px";
         win.innerHTML = buildPPPWindowHTML();
       } else if (type === "terminal") {
         win.style.left = "60px"; win.style.top = "60px"; win.style.width = "720px"; win.style.height = "370px";
@@ -1041,23 +1271,40 @@
               <button class="win-btn" onclick="openSecretModal()">➕ Add</button>
               <button class="win-btn" onclick="editSelectedSecret()">✏️ Edit</button>
               <button class="win-btn" onclick="deleteSelectedSecret()">➖ Remove</button>
+              <button class="win-btn" onclick="deleteSelectedMultiple()" style="color:#991b1b;font-weight:bold;">🗑️ Select Remove</button>
+              <button class="win-btn" onclick="toggleSelectAllFiltered()" title="Shortcut: Shift + A">☑️ Select All (Shift+A)</button>
               <button class="win-btn" onclick="toggleSelectedDisabled('no')">✔ Enable</button>
               <button class="win-btn" onclick="toggleSelectedDisabled('yes')">✖ Disable</button>
-              <button class="win-btn" onclick="bulkSetDisabled('no')">Enable All</button>
-              <button class="win-btn" onclick="bulkSetDisabled('yes')">Disable All</button>
+              <button class="win-btn" onclick="triggerExcelUpload()">📊 Excel Upload (100k+)</button>
+              <button class="win-btn" onclick="downloadSampleExcelTemplate()">📥 Sample XLSX</button>
               <button class="win-btn" onclick="openWindow('terminal')">⬛ Terminal</button>
               <button class="win-btn" onclick="downloadExportFile()">💾 Export</button>
-              <input class="win-input" id="pppSearch" placeholder="Search..." oninput="renderPPPTable()" style="margin-left:auto;width:150px;" />
+              <input class="win-input" id="pppSearch" placeholder="Search..." oninput="renderPPPTable()" style="margin-left:auto;width:140px;" />
+            </div>
+            <div class="progress-strip" id="pppProgressStrip">
+              <span id="pppProgressText">Processing...</span>
+              <div class="progress-bar-outer"><div class="progress-bar-inner" id="pppProgressFill"></div></div>
             </div>
             <div class="table-container">
               <table class="wb-table">
                 <thead>
-                  <tr><th style="width:28px;">Flags</th><th>Name</th><th>Password</th><th>Service</th><th>Profile</th><th>Comment</th></tr>
+                  <tr>
+                    <th style="width:26px;"><input type="checkbox" id="masterSelectChk" onclick="toggleSelectAllFiltered()" title="Select All (Shift+A)" /></th>
+                    <th style="width:36px;">Flags</th>
+                    <th>Name</th>
+                    <th>Password</th>
+                    <th>Service</th>
+                    <th>Profile</th>
+                    <th>Comment</th>
+                  </tr>
                 </thead>
                 <tbody id="pppSecretsTbody"></tbody>
               </table>
             </div>
-            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Persistent Firebase + Local Cache</span></div>
+            <div class="win-footer-bar">
+              <span id="pppCountText">0 items</span>
+              <span>Tip: Click / Ctrl+Click / Shift+Click / Shift+A to Select</span>
+            </div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
             <div class="table-container">
@@ -1090,7 +1337,7 @@
     function buildTerminalWindowHTML() {
       return `
         <div class="win-titlebar" ondblclick="toggleMaximizeWindow('terminal')">
-          <span>Terminal - admin@MikroTik (3000+ Bulk Ready)</span>
+          <span>Terminal - admin@MikroTik (Bulk Ready)</span>
           ${winTitleControls("terminal", "Terminal")}
         </div>
         <div class="win-body" style="padding:2px;">
@@ -1101,7 +1348,7 @@
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Supports 3000+ bulk PPP secrets)
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Supports 3,000+ & 100,000+ PPP secrets)
 Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
@@ -1128,25 +1375,49 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         </div>`;
     }
 
+    function handleRowSelection(event, index, name) {
+      const filtered = getFilteredSecrets();
+      if (event.shiftKey && lastAnchorIndex >= 0 && lastAnchorIndex < filtered.length) {
+        const start = Math.min(lastAnchorIndex, index);
+        const end = Math.max(lastAnchorIndex, index);
+        for (let i = start; i <= end; i++) {
+          if (filtered[i]) selectedNames.add(filtered[i].name);
+        }
+      } else if (event.ctrlKey || event.metaKey) {
+        if (selectedNames.has(name)) selectedNames.delete(name);
+        else selectedNames.add(name);
+        lastAnchorIndex = index;
+      } else {
+        selectedNames.clear();
+        selectedNames.add(name);
+        lastAnchorIndex = index;
+      }
+      renderPPPTable();
+    }
+
+    function handleCheckboxToggle(event, index, name) {
+      event.stopPropagation();
+      if (selectedNames.has(name)) selectedNames.delete(name);
+      else selectedNames.add(name);
+      lastAnchorIndex = index;
+      renderPPPTable();
+    }
+
     function renderPPPTable() {
       const tbody = document.getElementById("pppSecretsTbody");
       if (!tbody) return;
-      const q = (document.getElementById("pppSearch")?.value || "").toLowerCase();
-      const filtered = secrets.filter(
-        (s) => (s.name || "").toLowerCase().includes(q) ||
-               (s.comment || "").toLowerCase().includes(q) ||
-               (s.profile || "").toLowerCase().includes(q)
-      );
+      const filtered = getFilteredSecrets();
 
-      // বিশাল লিস্টে (যেমন 3000+) UI দ্রুত রাখতে প্রথম 1000 দৃশ্যমান রো দেখানো, কাউন্টে মোট সংখ্যা দেখানো
+      // 100,000+ ইউজার থাকলেও ব্রাউজার স্মুথ রাখতে প্রথম 1000 দৃশ্যমান রো রেন্ডার করা (সার্চ ও সিলেক্ট অল পুরো ডাটায় কাজ করবে)
       const displayList = filtered.slice(0, 1000);
-      tbody.innerHTML = displayList.map((s) => {
+      tbody.innerHTML = displayList.map((s, idx) => {
         const isDisabled = s.disabled === "yes";
-        const isSel = selectedSecretName === s.name;
+        const isSel = selectedNames.has(s.name);
         return `
           <tr class="${isDisabled ? "disabled-row" : ""} ${isSel ? "selected-row" : ""}"
-              onclick="selectSecretRow('${escapeJs(s.name)}')"
+              onclick="handleRowSelection(event, ${idx}, '${escapeJs(s.name)}')"
               ondblclick="editSecretByName('${escapeJs(s.name)}')">
+            <td><input type="checkbox" ${isSel ? "checked" : ""} onclick="handleCheckboxToggle(event, ${idx}, '${escapeJs(s.name)}')" /></td>
             <td>${isDisabled ? "X" : ""}</td>
             <td>${escapeHtml(s.name)}</td>
             <td>${escapeHtml(s.password)}</td>
@@ -1156,10 +1427,15 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
           </tr>`;
       }).join("");
 
+      const masterChk = document.getElementById("masterSelectChk");
+      if (masterChk) {
+        masterChk.checked = filtered.length > 0 && filtered.every((s) => selectedNames.has(s.name));
+      }
+
       const countEl = document.getElementById("pppCountText");
       if (countEl) {
-        const note = filtered.length > 1000 ? ` (Showing top 1000 of ${filtered.length})` : "";
-        countEl.textContent = `${filtered.length} filtered / Total: ${secrets.length} items${note}`;
+        const viewNote = filtered.length > 1000 ? ` (Showing top 1000)` : "";
+        countEl.textContent = `Selected: ${selectedNames.size} | Filtered: ${filtered.length} | Total: ${secrets.length} items${viewNote}`;
       }
 
       const activeBody = document.getElementById("pppActiveTbody");
@@ -1183,11 +1459,6 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       renderLogTable();
     }
 
-    function selectSecretRow(name) {
-      selectedSecretName = name;
-      renderPPPTable();
-    }
-
     function openSecretModal(existing = null) {
       editingOriginalName = existing ? existing.name : null;
       document.getElementById("modalTitle").textContent = existing ? `PPP Secret <${existing.name}>` : "New PPP Secret";
@@ -1205,8 +1476,9 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
     }
 
     function editSelectedSecret() {
-      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
-      editSecretByName(selectedSecretName);
+      const firstSelected = Array.from(selectedNames)[0];
+      if (!firstSelected) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
+      editSecretByName(firstSelected);
     }
 
     function editSecretByName(name) {
@@ -1230,45 +1502,50 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       };
 
       if (editingOriginalName && editingOriginalName !== item.name) {
-        await removeSecretByName(editingOriginalName);
+        await removeMultipleSecretsByNames([editingOriginalName]);
       }
-      const res = await upsertSecret(item);
-      selectedSecretName = item.name;
+      await upsertSecret(item);
+      selectedNames.clear();
+      selectedNames.add(item.name);
       openWindow("ppp");
       renderPPPTable();
-      addLog("ppp,info", `secret ${item.name} saved (${res.ok ? "Firebase OK" : "Local OK"})`);
+      addLog("ppp,info", `secret ${item.name} saved permanently`);
       closeSecretModal();
     }
 
+    // একক Remove বাটন
     async function deleteSelectedSecret() {
-      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
-      const target = secrets.find((s) => s.name === selectedSecretName);
-      if (target) undoStack.push(target);
-      await removeSecretByName(selectedSecretName);
-      addLog("ppp,info", `secret ${selectedSecretName} removed`);
-      selectedSecretName = null;
+      const list = Array.from(selectedNames);
+      if (!list.length) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
+      await removeMultipleSecretsByNames([list[0]]);
+      addLog("ppp,info", `secret ${list[0]} removed`);
+    }
+
+    // Select Remove বাটন (এক বা একাধিক সিলেক্ট করা সব ইউজার ডিলিট)
+    async function deleteSelectedMultiple() {
+      const list = Array.from(selectedNames);
+      if (!list.length) return alert("ডিলিট করার জন্য কমপক্ষে একটি ইউজার সিলেক্ট করুন (অথবা Shift+A চাপুন)।");
+      if (!confirm(`আপনি কি সিলেক্ট করা ${list.length} টি ইউজার স্থায়ীভাবে ডিলিট করতে চান?`)) return;
+      await removeMultipleSecretsByNames(list);
+      addLog("ppp,info", `Select Remove: ${list.length} secret(s) removed`);
     }
 
     async function toggleSelectedDisabled(state) {
-      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
-      const target = secrets.find((s) => s.name === selectedSecretName);
-      if (!target) return;
-      target.disabled = state;
-      await upsertSecret(target);
-      addLog("ppp,info", `secret ${target.name} disabled=${state}`);
-    }
-
-    async function bulkSetDisabled(state) {
-      if (!secrets.length) return;
-      const updated = secrets.map((s) => ({ ...s, disabled: state }));
-      await batchSaveSecretsToFirebase(updated);
-      addLog("ppp,info", `Bulk disabled=${state} applied to ${updated.length} secrets`);
+      const list = Array.from(selectedNames);
+      if (!list.length) return alert("প্রথমে কমপক্ষে একটি Secret সিলেক্ট করুন।");
+      const nameSet = new Set(list);
+      const updated = secrets
+        .filter((s) => nameSet.has(s.name))
+        .map((s) => ({ ...s, disabled: state }));
+      await batchSaveSecrets(updated, updated.length > 500);
+      addLog("ppp,info", `${updated.length} secret(s) set disabled=${state}`);
     }
 
     async function undoAction() {
-      const last = undoStack.pop();
-      if (!last) return addLog("system,info", "Nothing to undo");
-      await upsertSecret(last);
+      if (!undoStack.length) return addLog("system,info", "Nothing to undo");
+      const batch = undoStack.splice(0, undoStack.length);
+      await batchSaveSecrets(batch, batch.length > 500);
+      addLog("system,info", `Restored ${batch.length} secret(s)`);
     }
 
     function toggleSafeMode() {
@@ -1308,10 +1585,10 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
         appendTerm(`Parsing & saving ${parsed.length} PPP secret(s)...`, "#ffff55");
-        const res = await batchSaveSecretsToFirebase(parsed);
         openWindow("ppp");
+        const res = await batchSaveSecrets(parsed, parsed.length > 200);
         renderPPPTable();
-        appendTerm(`Done: ${parsed.length} secret(s) loaded in PPP Secrets (${res.count} synced to Firebase). Total saved: ${secrets.length}.`, "#55ff55");
+        appendTerm(`Done: ${parsed.length} secret(s) saved permanently (${res.count} synced to Firebase). Total: ${secrets.length}.`, "#55ff55");
         addLog("ppp,info", `${parsed.length} secret(s) uploaded via Terminal (Total: ${secrets.length})`);
         return;
       }
