@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - PPP Secret & Terminal Fixed</title>
+  <title>WinBox Web Studio - 3000+ Bulk PPP Secret & Terminal</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -474,7 +474,7 @@
           <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
-          <span style="font-size:11px;color:#444;">Firebase Auth + DB</span>
+          <span style="font-size:11px;color:#444;">3000+ Bulk & Permanent DB</span>
           <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
         </div>
       </form>
@@ -503,7 +503,7 @@
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">14:18:00</span>
+        <span class="status-box" id="liveTime">16:30:00</span>
       </div>
     </div>
 
@@ -613,6 +613,7 @@
       { id: "exit", label: "Exit", icon: "🚪" }
     ];
 
+    const STORAGE_KEY = "wb_permanent_ppp_secrets_v2";
     let secrets = [];
     let selectedSecretName = null;
     let editingOriginalName = null;
@@ -621,7 +622,7 @@
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web started" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web started (3000+ Bulk & Persistent Mode)" }
     ];
 
     function setBadgeStatus(text, isWarn = false) {
@@ -631,17 +632,39 @@
       badge.classList.toggle("warn", isWarn);
     }
 
-    function updateLocalSecretArray(record) {
-      const idx = secrets.findIndex((s) => s.name === record.name);
-      if (idx >= 0) secrets[idx] = record;
-      else secrets.push(record);
-      localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
-      refreshOpenWindows();
+    function readLocalSecrets() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : Object.values(parsed);
+      } catch (e) {
+        return [];
+      }
     }
 
-    function removeLocalSecretArray(name) {
-      secrets = secrets.filter((s) => s.name !== name);
-      localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
+    function writeLocalSecrets(list) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      } catch (e) {
+        console.error("LocalStorage quota/write error:", e);
+      }
+    }
+
+    function sanitizeKey(name) {
+      return String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
+    }
+
+    function mergeAndPersistList(incomingItems) {
+      const map = new Map();
+      for (const s of secrets) {
+        if (s && s.name) map.set(s.name, s);
+      }
+      for (const item of incomingItems) {
+        if (item && item.name) map.set(item.name, item);
+      }
+      secrets = Array.from(map.values());
+      writeLocalSecrets(secrets);
       refreshOpenWindows();
     }
 
@@ -651,6 +674,14 @@
         document.getElementById("appWrapper").style.display = "flex";
         document.getElementById("sessionName").textContent = `${user.email}@MikroTik`;
         addLog("system,info,account", `user ${user.email} logged in`);
+
+        // রিলোডের পর প্রথমে লোকাল পারসিস্টেন্ট ডাটা লোড করে টেবিল দেখানো
+        const cached = readLocalSecrets();
+        if (cached.length > 0) {
+          secrets = cached;
+          refreshOpenWindows();
+        }
+
         startRealtimeSync();
         if (!document.getElementById("win-ppp")) {
           openWindow("ppp");
@@ -683,71 +714,110 @@
     function startRealtimeSync() {
       if (dbSubscribed) return;
       dbSubscribed = true;
+
       db.ref("mikrotik/pppSecrets").on("value", (snap) => {
-        const val = snap.val() || {};
-        secrets = Object.values(val);
-        localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
-        setBadgeStatus("Firebase Connected");
+        const val = snap.val();
+        if (val && typeof val === "object") {
+          const cloudList = Object.values(val).filter((x) => x && x.name);
+          // ক্লাউডে ডাটা থাকলে সেটাই প্রধান উৎস, না থাকলে লোকাল ব্যাকআপ ধরে রাখা
+          if (cloudList.length > 0) {
+            secrets = cloudList;
+            writeLocalSecrets(secrets);
+          } else if (secrets.length > 0) {
+            // লোকাল ডাটা ক্লাউডে ব্যাকআপ পুশ করা
+            batchSaveSecretsToFirebase(secrets);
+          }
+          setBadgeStatus(`Firebase Connected (${secrets.length})`);
+        } else {
+          setBadgeStatus(`Firebase Connected (${secrets.length})`);
+        }
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
-        setBadgeStatus("Firebase Read Blocked (Check Rules)", true);
-        const fallback = JSON.parse(localStorage.getItem("wb_backup_secrets") || "[]");
-        if (fallback.length && !secrets.length) secrets = fallback;
+        setBadgeStatus("Firebase Read Blocked (Local Active)", true);
         addLog("system,error", "DB Read Error: " + err.message);
         refreshOpenWindows();
       });
     }
 
-    async function upsertSecret(item) {
-      const record = {
-        name: item.name,
-        password: item.password,
+    // 3000+ ইউজারের জন্য Chunked Batch Update (Firebase-এ দ্রুত ও নির্ভরযোগ্যভাবে সেভ করতে)
+    async function batchSaveSecretsToFirebase(items) {
+      if (!Array.isArray(items) || items.length === 0) return { ok: true, count: 0 };
+
+      const normalized = items.map((item) => ({
+        name: String(item.name).trim(),
+        password: String(item.password || "").trim(),
         service: item.service || "pppoe",
         profile: item.profile || "default",
         disabled: item.disabled === "yes" ? "yes" : "no",
         comment: item.comment || "",
         updatedAt: Date.now()
-      };
+      }));
 
-      // তাৎক্ষণিক UI ও লোকাল ক্যাশে আপডেট
-      updateLocalSecretArray(record);
+      // তাৎক্ষণিক স্টেট ও লোকাল স্টোরেজে আপডেট
+      mergeAndPersistList(normalized);
 
-      // Firebase-এ স্থায়ীভাবে সেভ করা
-      const safeKey = record.name.replace(/[.#$/\[\]]/g, "_");
+      const CHUNK_SIZE = 500;
+      let syncedCount = 0;
+
       try {
-        await db.ref("mikrotik/pppSecrets/" + safeKey).set(record);
-        setBadgeStatus("Firebase Saved");
-        return { ok: true };
+        for (let i = 0; i < normalized.length; i += CHUNK_SIZE) {
+          const chunk = normalized.slice(i, i + CHUNK_SIZE);
+          const updates = {};
+          for (const rec of chunk) {
+            const key = sanitizeKey(rec.name);
+            if (key) {
+              updates["mikrotik/pppSecrets/" + key] = rec;
+            }
+          }
+          await db.ref().update(updates);
+          syncedCount += chunk.length;
+        }
+        setBadgeStatus(`Firebase Saved (${secrets.length})`);
+        return { ok: true, count: syncedCount };
       } catch (err) {
-        console.error("Firebase write failed:", err);
-        setBadgeStatus("Firebase Write Denied (Check Rules)", true);
-        addLog("system,error", "Firebase Write Failed: " + err.message);
-        return { ok: false, error: err.message };
+        console.error("Batch Firebase save error:", err);
+        setBadgeStatus("Firebase Write Denied (Local Saved)", true);
+        addLog("system,error", "Firebase Batch Save Failed: " + err.message);
+        return { ok: false, count: syncedCount, error: err.message };
       }
+    }
+
+    async function upsertSecret(item) {
+      return await batchSaveSecretsToFirebase([item]);
     }
 
     async function removeSecretByName(name) {
-      removeLocalSecretArray(name);
-      const safeKey = name.replace(/[.#$/\[\]]/g, "_");
+      secrets = secrets.filter((s) => s.name !== name);
+      writeLocalSecrets(secrets);
+      refreshOpenWindows();
+
+      const key = sanitizeKey(name);
       try {
-        await db.ref("mikrotik/pppSecrets/" + safeKey).remove();
+        await db.ref("mikrotik/pppSecrets/" + key).remove();
       } catch (err) {
-        console.error("Firebase delete failed:", err);
-        addLog("system,error", "Firebase Delete Failed: " + err.message);
+        console.error("Remove error:", err);
+        addLog("system,error", "Remove Failed: " + err.message);
       }
     }
 
+    // 3,000+ লাইনের multi-line বা single-line MikroTik PPP secret কমান্ড পার্সার
     function parseMikrotikCommands(raw) {
-      const cleaned = raw.replace(/\r\n/g, "\n").trim();
-      const blocks = cleaned
-        .split(/(?=\badd\s+)/gi)
-        .map((line) => line.replace(/\n+/g, " ").trim())
-        .filter((line) => /^add\s+/i.test(line));
+      if (!raw || typeof raw !== "string") return [];
+      const text = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
-      const results = [];
-      for (const block of blocks) {
-        const body = block.replace(/^add\s+/i, "");
+      // যেখানে 'add ' শুরু হচ্ছে সেখানে নতুন কমান্ড ব্লক হিসেবে ভাগ করা (শব্দ বা লাইনের শুরুতে)
+      const parts = text.split(/(?:^|\s+)add(?=\s+)/gi);
+      const parsed = [];
+
+      for (let i = 0; i < parts.length; i++) {
+        const chunk = parts[i].trim();
+        if (!chunk) continue;
+        // প্রথম অংশটি যদি 'add ' ছাড়া শুরু হয় (যেমন ইউজার শুধু name=... দিয়ে শুরু করলে), তাও চেক করা
+        const hasAddPrefix = i > 0 || /^add\b/i.test(chunk);
+        const body = chunk.replace(/^add\s+/i, "").replace(/\n+/g, " ").trim();
+        if (!body) continue;
+
         const rec = {
           name: "",
           password: "",
@@ -756,11 +826,14 @@
           disabled: "no",
           comment: ""
         };
-        const regex = /([\w-]+)=(?:"([^"]*)"|(\S+))/g;
+
+        let matchedAny = false;
+        const tokenRegex = /([a-zA-Z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|(\S+))/g;
         let m;
-        while ((m = regex.exec(body)) !== null) {
+        while ((m = tokenRegex.exec(body)) !== null) {
+          matchedAny = true;
           const k = m[1].toLowerCase();
-          const v = m[2] !== undefined ? m[2] : m[3];
+          const v = m[2] !== undefined ? m[2].replace(/\\"/g, '"') : m[3];
           if (k === "name") rec.name = v;
           else if (k === "password") rec.password = v;
           else if (k === "service") rec.service = v;
@@ -768,9 +841,12 @@
           else if (k === "disabled") rec.disabled = v.toLowerCase() === "yes" ? "yes" : "no";
           else if (k === "comment") rec.comment = v;
         }
-        if (rec.name) results.push(rec);
+
+        if (rec.name && (hasAddPrefix || matchedAny)) {
+          parsed.push(rec);
+        }
       }
-      return results;
+      return parsed;
     }
 
     function nowTimeStr() {
@@ -913,10 +989,10 @@
       win.addEventListener("mousedown", () => bringToFront(win));
 
       if (type === "ppp") {
-        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "740px"; win.style.height = "390px";
+        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "760px"; win.style.height = "400px";
         win.innerHTML = buildPPPWindowHTML();
       } else if (type === "terminal") {
-        win.style.left = "60px"; win.style.top = "60px"; win.style.width = "700px"; win.style.height = "350px";
+        win.style.left = "60px"; win.style.top = "60px"; win.style.width = "720px"; win.style.height = "370px";
         win.innerHTML = buildTerminalWindowHTML();
       } else if (type === "log") {
         win.style.left = "45px"; win.style.top = "45px"; win.style.width = "620px"; win.style.height = "300px";
@@ -967,9 +1043,11 @@
               <button class="win-btn" onclick="deleteSelectedSecret()">➖ Remove</button>
               <button class="win-btn" onclick="toggleSelectedDisabled('no')">✔ Enable</button>
               <button class="win-btn" onclick="toggleSelectedDisabled('yes')">✖ Disable</button>
+              <button class="win-btn" onclick="bulkSetDisabled('no')">Enable All</button>
+              <button class="win-btn" onclick="bulkSetDisabled('yes')">Disable All</button>
               <button class="win-btn" onclick="openWindow('terminal')">⬛ Terminal</button>
               <button class="win-btn" onclick="downloadExportFile()">💾 Export</button>
-              <input class="win-input" id="pppSearch" placeholder="Search..." oninput="renderPPPTable()" style="margin-left:auto;width:160px;" />
+              <input class="win-input" id="pppSearch" placeholder="Search..." oninput="renderPPPTable()" style="margin-left:auto;width:150px;" />
             </div>
             <div class="table-container">
               <table class="wb-table">
@@ -979,7 +1057,7 @@
                 <tbody id="pppSecretsTbody"></tbody>
               </table>
             </div>
-            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase Realtime DB Sync</span></div>
+            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Persistent Firebase + Local Cache</span></div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
             <div class="table-container">
@@ -1012,22 +1090,23 @@
     function buildTerminalWindowHTML() {
       return `
         <div class="win-titlebar" ondblclick="toggleMaximizeWindow('terminal')">
-          <span>Terminal - admin@MikroTik</span>
+          <span>Terminal - admin@MikroTik (3000+ Bulk Ready)</span>
           ${winTitleControls("terminal", "Terminal")}
         </div>
         <div class="win-body" style="padding:2px;">
           <div class="win-subbar" style="padding:2px 4px;margin-bottom:2px;">
             <button class="win-btn" onclick="pasteSampleToTerminal()">Sample Lines</button>
+            <button class="win-btn" onclick="generate3000DemoInTerminal()">Generate 3000 Users Test</button>
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret export')">/ppp secret export</button>
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase: mikrotik-edd0c)
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Supports 3000+ bulk PPP secrets)
 Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
             <span class="term-prompt">[admin@MikroTik] /ppp secret&gt;</span>
-            <textarea class="term-cmd-input" id="termCmdBox" rows="2" placeholder='add comment="..." disabled=yes name=em385 ...' onkeydown="handleTermKey(event)"></textarea>
+            <textarea class="term-cmd-input" id="termCmdBox" rows="3" placeholder='Paste 1 or 3,000+ "add comment=..." lines here and press Enter...' onkeydown="handleTermKey(event)"></textarea>
             <button class="win-btn" onclick="submitTermBox()">Run</button>
           </div>
         </div>`;
@@ -1058,7 +1137,10 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
                (s.comment || "").toLowerCase().includes(q) ||
                (s.profile || "").toLowerCase().includes(q)
       );
-      tbody.innerHTML = filtered.map((s) => {
+
+      // বিশাল লিস্টে (যেমন 3000+) UI দ্রুত রাখতে প্রথম 1000 দৃশ্যমান রো দেখানো, কাউন্টে মোট সংখ্যা দেখানো
+      const displayList = filtered.slice(0, 1000);
+      tbody.innerHTML = displayList.map((s) => {
         const isDisabled = s.disabled === "yes";
         const isSel = selectedSecretName === s.name;
         return `
@@ -1075,12 +1157,15 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       }).join("");
 
       const countEl = document.getElementById("pppCountText");
-      if (countEl) countEl.textContent = `${filtered.length} items (Total: ${secrets.length})`;
+      if (countEl) {
+        const note = filtered.length > 1000 ? ` (Showing top 1000 of ${filtered.length})` : "";
+        countEl.textContent = `${filtered.length} filtered / Total: ${secrets.length} items${note}`;
+      }
 
       const activeBody = document.getElementById("pppActiveTbody");
       if (activeBody) {
-        activeBody.innerHTML = secrets.filter((s) => s.disabled !== "yes").map((s, i) => `
-          <tr><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.service || "pppoe")}</td><td>10.10.10.${i + 2}</td></tr>
+        activeBody.innerHTML = secrets.filter((s) => s.disabled !== "yes").slice(0, 200).map((s, i) => `
+          <tr><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.service || "pppoe")}</td><td>10.10.10.${(i % 250) + 2}</td></tr>
         `).join("");
       }
     }
@@ -1088,7 +1173,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
     function renderLogTable() {
       const tbody = document.getElementById("logTbody");
       if (!tbody) return;
-      tbody.innerHTML = systemLogs.slice().reverse().map((l) => `
+      tbody.innerHTML = systemLogs.slice(-150).reverse().map((l) => `
         <tr><td>${escapeHtml(l.time)}</td><td>${escapeHtml(l.topics)}</td><td>${escapeHtml(l.message)}</td></tr>
       `).join("");
     }
@@ -1151,7 +1236,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       selectedSecretName = item.name;
       openWindow("ppp");
       renderPPPTable();
-      addLog("ppp,info", `secret ${item.name} added (${res.ok ? "Firebase OK" : "Local cached"})`);
+      addLog("ppp,info", `secret ${item.name} saved (${res.ok ? "Firebase OK" : "Local OK"})`);
       closeSecretModal();
     }
 
@@ -1171,6 +1256,13 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       target.disabled = state;
       await upsertSecret(target);
       addLog("ppp,info", `secret ${target.name} disabled=${state}`);
+    }
+
+    async function bulkSetDisabled(state) {
+      if (!secrets.length) return;
+      const updated = secrets.map((s) => ({ ...s, disabled: state }));
+      await batchSaveSecretsToFirebase(updated);
+      addLog("ppp,info", `Bulk disabled=${state} applied to ${updated.length} secrets`);
     }
 
     async function undoAction() {
@@ -1201,29 +1293,29 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
     }
 
     async function executeTerminalCommand(cmd) {
-      appendTerm(`[admin@MikroTik] /ppp secret> ${cmd}`, "#55ffff");
-      const lower = cmd.toLowerCase();
+      const shortHeader = cmd.length > 160 ? cmd.slice(0, 160) + `... (${cmd.length} chars)` : cmd;
+      appendTerm(`[admin@MikroTik] /ppp secret> ${shortHeader}`, "#55ffff");
+
+      const lower = cmd.toLowerCase().trim();
       if (lower === "clear") return clearTermScreen();
       if (lower.includes("print")) {
-        return appendTerm(JSON.stringify(secrets, null, 2));
+        return appendTerm(JSON.stringify(secrets.slice(0, 50), null, 2) + (secrets.length > 50 ? `\n... (${secrets.length} total)` : ""));
       }
       if (lower.includes("export")) {
         return appendTerm(generateExportScript());
       }
+
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
-        let fbCount = 0;
-        for (const item of parsed) {
-          const r = await upsertSecret(item);
-          if (r.ok) fbCount++;
-        }
+        appendTerm(`Parsing & saving ${parsed.length} PPP secret(s)...`, "#ffff55");
+        const res = await batchSaveSecretsToFirebase(parsed);
         openWindow("ppp");
         renderPPPTable();
-        appendTerm(`Added ${parsed.length} secret(s) to PPP Secrets (${fbCount} synced to Firebase).`, "#55ff55");
-        addLog("ppp,info", `${parsed.length} secret(s) added via Terminal`);
+        appendTerm(`Done: ${parsed.length} secret(s) loaded in PPP Secrets (${res.count} synced to Firebase). Total saved: ${secrets.length}.`, "#55ff55");
+        addLog("ppp,info", `${parsed.length} secret(s) uploaded via Terminal (Total: ${secrets.length})`);
         return;
       }
-      appendTerm(`syntax error: ${cmd.slice(0, 40)}`, "#ff5555");
+      appendTerm(`syntax error: could not parse 'add ... name=...' entries.`, "#ff5555");
     }
 
     function appendTerm(text, color = "#dcdcdc") {
@@ -1252,6 +1344,18 @@ add comment="Rasel  sohan garments 01752896230  26/5/2022   bill-500tk" disabled
 name=sm365 password=365365 profile=23MBps service=pppoe
 add comment="Abir.buyas complex er bupore 6tala.01701217123.Dt:18/04/2020   bill-500tk"
 disabled=yes name=sm366 password=366366 profile=24MBps service=pppoe`;
+    }
+
+    function generate3000DemoInTerminal() {
+      const box = document.getElementById("termCmdBox");
+      if (!box) return;
+      const lines = [];
+      for (let i = 1; i <= 3005; i++) {
+        const num = String(i).padStart(4, "0");
+        lines.push(`add comment="User ${num} Dhaka 0170000${num} bill-500tk" disabled=yes name=u${num} password=p${num} profile=23MBps service=pppoe`);
+      }
+      box.value = lines.join("\n");
+      appendTerm("Generated 3,005 test secret lines in input box. Press Enter or click Run to upload.", "#38bdf8");
     }
 
     function generateExportScript() {
