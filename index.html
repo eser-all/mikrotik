@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - Permanent Firebase Storage</title>
+  <title>WinBox Web Studio - PPP Secret & Terminal Fixed</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -164,6 +164,10 @@
       background: #d1e7dd;
       color: #0f5132;
     }
+    .db-pill.warn {
+      background: #fff3cd;
+      color: #664d03;
+    }
 
     .main-area {
       flex: 1;
@@ -225,7 +229,6 @@
       overflow: hidden;
     }
 
-    /* Minimized Windows Dock */
     .minimized-dock {
       position: absolute;
       left: 0;
@@ -241,7 +244,6 @@
     }
     .minimized-dock:empty { display: none; }
 
-    /* Floating Windows */
     .win-window {
       position: absolute;
       background: var(--win-bg);
@@ -472,7 +474,7 @@
           <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
-          <span style="font-size:11px;color:#444;">Permanent Firebase DB</span>
+          <span style="font-size:11px;color:#444;">Firebase Auth + DB</span>
           <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
         </div>
       </form>
@@ -494,14 +496,14 @@
         <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
         <span>Session:</span>
         <span class="status-box" id="sessionName">admin@MikroTik</span>
-        <span id="dbBadge" class="db-pill">Firebase Saved: mikrotik-edd0c</span>
+        <span id="dbBadge" class="db-pill">Firebase Syncing...</span>
         <button class="win-btn" onclick="handleLogout()">Logout</button>
       </div>
       <div class="toolbar-right">
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">14:04:00</span>
+        <span class="status-box" id="liveTime">14:18:00</span>
       </div>
     </div>
 
@@ -619,8 +621,29 @@
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (Permanent Firebase DB)" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web started" }
     ];
+
+    function setBadgeStatus(text, isWarn = false) {
+      const badge = document.getElementById("dbBadge");
+      if (!badge) return;
+      badge.textContent = text;
+      badge.classList.toggle("warn", isWarn);
+    }
+
+    function updateLocalSecretArray(record) {
+      const idx = secrets.findIndex((s) => s.name === record.name);
+      if (idx >= 0) secrets[idx] = record;
+      else secrets.push(record);
+      localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
+      refreshOpenWindows();
+    }
+
+    function removeLocalSecretArray(name) {
+      secrets = secrets.filter((s) => s.name !== name);
+      localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
+      refreshOpenWindows();
+    }
 
     auth.onAuthStateChanged((user) => {
       if (user) {
@@ -657,23 +680,27 @@
       await auth.signOut();
     }
 
-    // Permanent Firebase Realtime Database save & sync
     function startRealtimeSync() {
       if (dbSubscribed) return;
       dbSubscribed = true;
       db.ref("mikrotik/pppSecrets").on("value", (snap) => {
         const val = snap.val() || {};
         secrets = Object.values(val);
+        localStorage.setItem("wb_backup_secrets", JSON.stringify(secrets));
+        setBadgeStatus("Firebase Connected");
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
-        addLog("system,error", "Firebase DB error: " + err.message);
+        setBadgeStatus("Firebase Read Blocked (Check Rules)", true);
+        const fallback = JSON.parse(localStorage.getItem("wb_backup_secrets") || "[]");
+        if (fallback.length && !secrets.length) secrets = fallback;
+        addLog("system,error", "DB Read Error: " + err.message);
+        refreshOpenWindows();
       });
     }
 
     async function upsertSecret(item) {
-      const safeKey = item.name.replace(/[.#$/\[\]]/g, "_");
-      await db.ref("mikrotik/pppSecrets/" + safeKey).set({
+      const record = {
         name: item.name,
         password: item.password,
         service: item.service || "pppoe",
@@ -681,12 +708,34 @@
         disabled: item.disabled === "yes" ? "yes" : "no",
         comment: item.comment || "",
         updatedAt: Date.now()
-      });
+      };
+
+      // তাৎক্ষণিক UI ও লোকাল ক্যাশে আপডেট
+      updateLocalSecretArray(record);
+
+      // Firebase-এ স্থায়ীভাবে সেভ করা
+      const safeKey = record.name.replace(/[.#$/\[\]]/g, "_");
+      try {
+        await db.ref("mikrotik/pppSecrets/" + safeKey).set(record);
+        setBadgeStatus("Firebase Saved");
+        return { ok: true };
+      } catch (err) {
+        console.error("Firebase write failed:", err);
+        setBadgeStatus("Firebase Write Denied (Check Rules)", true);
+        addLog("system,error", "Firebase Write Failed: " + err.message);
+        return { ok: false, error: err.message };
+      }
     }
 
     async function removeSecretByName(name) {
+      removeLocalSecretArray(name);
       const safeKey = name.replace(/[.#$/\[\]]/g, "_");
-      await db.ref("mikrotik/pppSecrets/" + safeKey).remove();
+      try {
+        await db.ref("mikrotik/pppSecrets/" + safeKey).remove();
+      } catch (err) {
+        console.error("Firebase delete failed:", err);
+        addLog("system,error", "Firebase Delete Failed: " + err.message);
+      }
     }
 
     function parseMikrotikCommands(raw) {
@@ -930,7 +979,7 @@
                 <tbody id="pppSecretsTbody"></tbody>
               </table>
             </div>
-            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Saved Permanently in Firebase</span></div>
+            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase Realtime DB Sync</span></div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
             <div class="table-container">
@@ -973,7 +1022,7 @@
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Permanent Firebase Storage)
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase: mikrotik-edd0c)
 Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
@@ -1082,19 +1131,27 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
 
     async function saveSecretFromModal(e) {
       e.preventDefault();
+      const nameVal = document.getElementById("mName").value.trim();
+      const passVal = document.getElementById("mPassword").value.trim();
+      if (!nameVal || !passVal) return alert("Name এবং Password দিন।");
+
       const item = {
-        name: document.getElementById("mName").value.trim(),
-        password: document.getElementById("mPassword").value.trim(),
+        name: nameVal,
+        password: passVal,
         service: document.getElementById("mService").value,
         profile: document.getElementById("mProfile").value,
         comment: document.getElementById("mComment").value.trim(),
         disabled: document.getElementById("mDisabled").checked ? "yes" : "no"
       };
+
       if (editingOriginalName && editingOriginalName !== item.name) {
         await removeSecretByName(editingOriginalName);
       }
-      await upsertSecret(item);
-      addLog("ppp,info", `secret ${item.name} saved to Firebase`);
+      const res = await upsertSecret(item);
+      selectedSecretName = item.name;
+      openWindow("ppp");
+      renderPPPTable();
+      addLog("ppp,info", `secret ${item.name} added (${res.ok ? "Firebase OK" : "Local cached"})`);
       closeSecretModal();
     }
 
@@ -1103,7 +1160,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       const target = secrets.find((s) => s.name === selectedSecretName);
       if (target) undoStack.push(target);
       await removeSecretByName(selectedSecretName);
-      addLog("ppp,info", `secret ${selectedSecretName} removed from Firebase`);
+      addLog("ppp,info", `secret ${selectedSecretName} removed`);
       selectedSecretName = null;
     }
 
@@ -1155,10 +1212,15 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       }
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
-        for (const item of parsed) await upsertSecret(item);
-        appendTerm(`Saved ${parsed.length} secret(s) permanently to Firebase & updated PPP Secrets.`, "#55ff55");
-        addLog("ppp,info", `${parsed.length} secret(s) saved to Firebase via Terminal`);
+        let fbCount = 0;
+        for (const item of parsed) {
+          const r = await upsertSecret(item);
+          if (r.ok) fbCount++;
+        }
         openWindow("ppp");
+        renderPPPTable();
+        appendTerm(`Added ${parsed.length} secret(s) to PPP Secrets (${fbCount} synced to Firebase).`, "#55ff55");
+        addLog("ppp,info", `${parsed.length} secret(s) added via Terminal`);
         return;
       }
       appendTerm(`syntax error: ${cmd.slice(0, 40)}`, "#ff5555");
