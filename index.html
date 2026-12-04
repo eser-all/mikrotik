@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - 100,000+ Excel, Profiles & Auto-Reject Duplicate</title>
+  <title>WinBox Web Studio - 100,000+ Excel, Profiles, Files &amp; Auto-Reject Duplicate</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -484,6 +484,14 @@
       flex-wrap: wrap;
       gap: 6px;
     }
+    .tag-ok {
+      background: #dcfce7;
+      color: #166534;
+      padding: 1px 5px;
+      border: 1px solid #86efac;
+      font-size: 10.5px;
+      font-weight: bold;
+    }
   </style>
 </head>
 <body>
@@ -506,7 +514,7 @@
           <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
-          <span style="font-size:11px;color:#444;">100,000+ Excel &amp; Firebase Cloud DB</span>
+          <span style="font-size:11px;color:#444;">100,000+ Excel &amp; Firebase Real-Time DB</span>
           <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
         </div>
       </form>
@@ -520,6 +528,7 @@
       <span onclick="openWindow('terminal')">Terminal</span>
       <span onclick="openWindow('log')">Log</span>
       <span onclick="triggerExcelUpload()">Import Excel (100k+)</span>
+      <span onclick="openFilesTabInPPP()">Uploaded Files</span>
     </div>
 
     <div class="top-toolbar">
@@ -529,7 +538,7 @@
         <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
         <span>Session:</span>
         <span class="status-box" id="sessionName">admin@MikroTik</span>
-        <span id="dbBadge" class="db-pill">Firebase Cloud Sync Ready</span>
+        <span id="dbBadge" class="db-pill">Firebase Real-Time Ready</span>
         <button class="win-btn" onclick="handleLogout()">Logout</button>
       </div>
       <div class="toolbar-right">
@@ -678,13 +687,15 @@
     const IDB_NAME = "WinBoxPermanentDB";
     const IDB_STORE = "pppSecrets";
     const IDB_PROFILE_STORE = "pppProfiles";
+    const IDB_FILES_STORE = "uploadedFiles";
     const LS_PROFILES_KEY = "wb_ppp_profiles_v1";
+    const LS_FILES_KEY = "wb_uploaded_files_v1";
     let idbHandle = null;
 
     function openIndexedDB() {
       return new Promise((resolve) => {
         if (idbHandle) return resolve(idbHandle);
-        const req = indexedDB.open(IDB_NAME, 2);
+        const req = indexedDB.open(IDB_NAME, 3);
         req.onupgradeneeded = (e) => {
           const database = e.target.result;
           if (!database.objectStoreNames.contains(IDB_STORE)) {
@@ -692,6 +703,9 @@
           }
           if (!database.objectStoreNames.contains(IDB_PROFILE_STORE)) {
             database.createObjectStore(IDB_PROFILE_STORE, { keyPath: "name" });
+          }
+          if (!database.objectStoreNames.contains(IDB_FILES_STORE)) {
+            database.createObjectStore(IDB_FILES_STORE, { keyPath: "id" });
           }
         };
         req.onsuccess = (e) => {
@@ -800,7 +814,43 @@
       return Array.from(map.values());
     }
 
+    async function saveUploadedFilesToLocalAndIDB(list) {
+      try {
+        localStorage.setItem(LS_FILES_KEY, JSON.stringify(list));
+      } catch (e) {}
+      const database = await openIndexedDB();
+      if (!database) return;
+      await new Promise((resolve) => {
+        const tx = database.transaction(IDB_FILES_STORE, "readwrite");
+        const store = tx.objectStore(IDB_FILES_STORE);
+        store.clear();
+        for (const f of list) store.put(f);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+
+    async function loadUploadedFilesFromLocalAndIDB() {
+      let list = [];
+      try {
+        const ls = JSON.parse(localStorage.getItem(LS_FILES_KEY) || "[]");
+        if (Array.isArray(ls)) list = ls;
+      } catch (e) {}
+      const database = await openIndexedDB();
+      if (database) {
+        const rows = await new Promise((resolve) => {
+          const tx = database.transaction(IDB_FILES_STORE, "readonly");
+          const req = tx.objectStore(IDB_FILES_STORE).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        });
+        if (rows.length) list = rows;
+      }
+      return list;
+    }
+
     let secrets = [];
+    let uploadedFiles = [];
     let profiles = [
       { name: "default", rateLimit: "unlimited" },
       { name: "23MBps", rateLimit: "23M/23M" },
@@ -815,7 +865,7 @@
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (Firebase Cloud Persistent + 100k+ Excel)" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (Firebase Real-Time DB + Uploaded Files + 100k+ Excel)" }
     ];
 
     function setBadgeStatus(text, mode = "ok") {
@@ -840,6 +890,13 @@
     function sanitizeKey(name) {
       const cleaned = String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
       return cleaned || ("user_" + Date.now());
+    }
+
+    function formatFileSize(bytes = 0) {
+      if (!bytes || bytes <= 0) return "0 B";
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
     // Duplicate & Common Name Auto-Reject ফিল্টার:
@@ -909,7 +966,8 @@
         (s) =>
           (s.name || "").toLowerCase().includes(q) ||
           (s.comment || "").toLowerCase().includes(q) ||
-          (s.profile || "").toLowerCase().includes(q)
+          (s.profile || "").toLowerCase().includes(q) ||
+          (s.sourceFile || "").toLowerCase().includes(q)
       );
     }
 
@@ -937,14 +995,16 @@
         profiles = await loadProfilesFromLocalAndIDB();
         populateProfileSelectOptions();
 
+        uploadedFiles = await loadUploadedFilesFromLocalAndIDB();
+
         const localSaved = await loadAllFromIndexedDB();
         if (localSaved.length > 0) {
           secrets = localSaved;
-          setBadgeStatus(`Local + Firebase Syncing (${secrets.length})`, "warn");
+          setBadgeStatus(`Local + Firebase Real-Time (${secrets.length})`, "warn");
           refreshOpenWindows();
         } else {
-          setBadgeStatus("Restoring from Firebase...", "warn");
-          updateProgressUI(true, "Restoring saved users from Firebase cloud...", 35);
+          setBadgeStatus("Connecting Firebase Real-Time...", "warn");
+          updateProgressUI(true, "Loading real-time data from Firebase...", 35);
         }
 
         startRealtimeSync();
@@ -976,7 +1036,7 @@
       await auth.signOut();
     }
 
-    // Firebase কে Permanent Cloud Store হিসেবে সিঙ্ক করা
+    // Firebase কে Permanent Real-Time Cloud Store হিসেবে সিঙ্ক করা
     function startRealtimeSync() {
       if (dbSubscribed) return;
       dbSubscribed = true;
@@ -987,18 +1047,18 @@
           const cloudList = Object.values(val).filter((x) => x && x.name);
           secrets = cloudList;
           await replaceAllInIndexedDB(cloudList);
-          addLog("ppp,info", `Synced ${cloudList.length} user(s) from Firebase Cloud`);
+          addLog("ppp,info", `Real-Time Sync: ${cloudList.length} secret(s) active in Firebase`);
         } else {
           secrets = [];
           await replaceAllInIndexedDB([]);
         }
         updateProgressUI(false);
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
+        setBadgeStatus(`Firebase Real-Time Live (${secrets.length})`, "ok");
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
         updateProgressUI(false);
-        setBadgeStatus(`Firebase Denied/Error (${secrets.length})`, "err");
+        setBadgeStatus(`Firebase Error (${secrets.length})`, "err");
         addLog("system,error", "Firebase Read Error: " + err.message);
         refreshOpenWindows();
       });
@@ -1025,10 +1085,54 @@
           }
         }
       });
+
+      // আপলোড করা ফাইলগুলোর রিয়েল-টাইম লিসেনার
+      db.ref("mikrotik/uploadedFiles").on("value", async (snap) => {
+        const val = snap.val();
+        if (val && typeof val === "object") {
+          uploadedFiles = Object.values(val)
+            .filter((f) => f && f.id)
+            .sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+        } else {
+          uploadedFiles = [];
+        }
+        await saveUploadedFilesToLocalAndIDB(uploadedFiles);
+        renderUploadedFilesTables();
+      });
+    }
+
+    // আপলোড করা ফাইলের রেকর্ড Firebase ও Local-এ সেভ করা
+    async function recordUploadedFileMeta(fileMeta) {
+      const cleanId = sanitizeKey(fileMeta.id);
+      const record = { ...fileMeta, id: cleanId };
+      try {
+        await db.ref("mikrotik/uploadedFiles/" + cleanId).set(record);
+      } catch (err) {
+        addLog("system,error", "File meta sync warning: " + err.message);
+      }
+      const existingMap = new Map(uploadedFiles.map((f) => [f.id, f]));
+      existingMap.set(cleanId, record);
+      uploadedFiles = Array.from(existingMap.values()).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+      await saveUploadedFilesToLocalAndIDB(uploadedFiles);
+      renderUploadedFilesTables();
+    }
+
+    async function removeUploadedFileRecord(fileId) {
+      if (!confirm("এই আপলোড করা ফাইলের রেকর্ডটি তালিকা থেকে মুছে ফেলতে চান? (সেভ হওয়া ইউজার ডাটা অক্ষত থাকবে)")) return;
+      const cleanId = sanitizeKey(fileId);
+      try {
+        await db.ref("mikrotik/uploadedFiles/" + cleanId).set(null);
+      } catch (err) {
+        addLog("system,error", "File delete warning: " + err.message);
+      }
+      uploadedFiles = uploadedFiles.filter((f) => f.id !== cleanId);
+      await saveUploadedFilesToLocalAndIDB(uploadedFiles);
+      renderUploadedFilesTables();
+      addLog("ppp,info", `Removed uploaded file record: ${cleanId}`);
     }
 
     // Firebase-এ ডাটা সেভ করা এবং লোকাল IndexedDB-তে সিঙ্ক করা
-    async function saveNewSecretsWithAutoReject(items, showProgress = false, allowEditName = null) {
+    async function saveNewSecretsWithAutoReject(items, showProgress = false, allowEditName = null, sourceFileName = "") {
       const { accepted, rejectedCommonName, rejectedDuplicateComment } = filterUniqueNonDuplicateSecrets(
         items,
         secrets,
@@ -1052,6 +1156,7 @@
         profile: item.profile || "default",
         disabled: item.disabled === "yes" ? "yes" : "no",
         comment: item.comment || "",
+        sourceFile: sourceFileName || item.sourceFile || "Manual/Terminal",
         updatedAt: Date.now()
       }));
 
@@ -1073,18 +1178,17 @@
 
           if (showProgress) {
             const pct = Math.round((syncedCount / normalized.length) * 100);
-            updateProgressUI(true, `Saving to Firebase Cloud: ${syncedCount} / ${normalized.length}`, pct);
+            updateProgressUI(true, `Syncing to Firebase Real-Time DB: ${syncedCount} / ${normalized.length}`, pct);
           }
         }
 
-        // Firebase-এ নিশ্চিত হওয়ার পর মেমরি ও লোকাল IndexedDB আপডেট
         const existingMap = new Map(secrets.map((s) => [s.name, s]));
         for (const s of successfullySaved) existingMap.set(s.name, s);
         secrets = Array.from(existingMap.values());
         await saveBulkToIndexedDB(successfullySaved);
         refreshOpenWindows();
 
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
+        setBadgeStatus(`Firebase Real-Time Live (${secrets.length})`, "ok");
         if (showProgress) setTimeout(() => updateProgressUI(false), 1200);
         return { ok: true, addedCount: successfullySaved.length, syncedCount, rejectedCommonName, rejectedDuplicateComment };
       } catch (err) {
@@ -1113,7 +1217,7 @@
           }
           await db.ref().update(updates);
           if (showProgress) {
-            updateProgressUI(true, `Updating Firebase Cloud: ${Math.min(i + CHUNK_SIZE, arr.length)} / ${arr.length}`, Math.round(((i + chunk.length) / arr.length) * 100));
+            updateProgressUI(true, `Updating Firebase Real-Time DB: ${Math.min(i + CHUNK_SIZE, arr.length)} / ${arr.length}`, Math.round(((i + chunk.length) / arr.length) * 100));
           }
         }
 
@@ -1122,7 +1226,7 @@
         await saveBulkToIndexedDB(arr);
         refreshOpenWindows();
 
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
+        setBadgeStatus(`Firebase Real-Time Live (${secrets.length})`, "ok");
         if (showProgress) setTimeout(() => updateProgressUI(false), 1000);
       } catch (err) {
         setBadgeStatus("Firebase Update Error", "err");
@@ -1155,7 +1259,7 @@
         namesList.forEach((n) => selectedNames.delete(n));
         await deleteNamesFromIndexedDB(namesList);
         refreshOpenWindows();
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
+        setBadgeStatus(`Firebase Real-Time Live (${secrets.length})`, "ok");
       } catch (err) {
         console.error("Batch delete error:", err);
         setBadgeStatus("Firebase Delete Error", "err");
@@ -1193,7 +1297,7 @@
         await saveProfilesToLocalAndIDB(profiles);
         populateProfileSelectOptions();
         renderProfilesTable();
-        setBadgeStatus(`Profile ${nameVal} Cloud Saved`, "ok");
+        setBadgeStatus(`Profile ${nameVal} Real-Time Saved`, "ok");
         addLog("ppp,info", `New profile added: ${nameVal} (${rateVal})`);
         closeProfileModal();
       } catch (err) {
@@ -1224,7 +1328,56 @@
         .join("");
     }
 
-    // Excel (.xlsx, .xls, .csv) 100,000+ ইউজার আপলোড ফাংশন (Auto-Reject Duplicate Name & Comment)
+    function buildUploadedFilesRowsHTML() {
+      if (!uploadedFiles.length) {
+        return `<tr><td colspan="8" style="text-align:center;color:#666;padding:12px;">এখনো কোনো Excel / CSV ফাইল আপলোড করা হয়নি। "📊 Excel Upload (100k+)" বাটনে ক্লিক করে ফাইল আপলোড করুন।</td></tr>`;
+      }
+      return uploadedFiles.map((f) => {
+        const dt = f.uploadedAt ? new Date(f.uploadedAt).toLocaleString() : "-";
+        const usersFromFile = secrets.filter((s) => s.sourceFile === f.fileName).length;
+        return `
+          <tr>
+            <td><span class="tag-ok">SYNCED</span></td>
+            <td><b>${escapeHtml(f.fileName)}</b></td>
+            <td>${escapeHtml(formatFileSize(f.fileSize || 0))}</td>
+            <td>${f.totalRows || 0}</td>
+            <td><b>${f.addedCount || 0}</b></td>
+            <td>${f.rejectedCount || 0}</td>
+            <td>${escapeHtml(dt)} (Active: ${usersFromFile})</td>
+            <td>
+              <button class="win-btn" onclick="filterByUploadedFile('${escapeJs(f.fileName)}')">View Users</button>
+              <button class="win-btn" onclick="removeUploadedFileRecord('${escapeJs(f.id)}')">Remove Record</button>
+            </td>
+          </tr>`;
+      }).join("");
+    }
+
+    function renderUploadedFilesTables() {
+      const html = buildUploadedFilesRowsHTML();
+      const pppFilesBody = document.getElementById("pppUploadedFilesTbody");
+      if (pppFilesBody) pppFilesBody.innerHTML = html;
+      const winFilesBody = document.getElementById("winFilesTbody");
+      if (winFilesBody) winFilesBody.innerHTML = html;
+    }
+
+    function filterByUploadedFile(fileName) {
+      openWindow("ppp");
+      const secretsTab = document.querySelector("#win-ppp .win-tab");
+      if (secretsTab) switchPPPTab("secrets", secretsTab);
+      const inp = document.getElementById("pppSearch");
+      if (inp) {
+        inp.value = fileName;
+        renderPPPTable();
+      }
+    }
+
+    function openFilesTabInPPP() {
+      openWindow("ppp");
+      const tabs = document.querySelectorAll("#win-ppp .win-tab");
+      if (tabs[3]) switchPPPTab("files", tabs[3]);
+    }
+
+    // Excel (.xlsx, .xls, .csv) 100,000+ ইউজার আপলোড ফাংশন (Auto-Reject Duplicate Name & Comment + File Record)
     function triggerExcelUpload() {
       openWindow("ppp");
       const inp = document.getElementById("excelFileInput");
@@ -1240,7 +1393,7 @@
 
       openWindow("ppp");
       updateProgressUI(true, `Reading Excel file "${file.name}"...`, 5);
-      addLog("ppp,info", `Reading Excel file: ${file.name}`);
+      addLog("ppp,info", `Reading Excel file: ${file.name} (${formatFileSize(file.size)})`);
 
       const reader = new FileReader();
       reader.onload = async (evt) => {
@@ -1256,7 +1409,7 @@
             return alert("Excel শীটে কোনো ডাটা পাওয়া যায়নি।");
           }
 
-          updateProgressUI(true, `Processing ${rows.length} rows from Excel...`, 15);
+          updateProgressUI(true, `Processing ${rows.length} rows from "${file.name}"...`, 15);
           const parsedSecrets = [];
 
           for (let i = 0; i < rows.length; i++) {
@@ -1285,7 +1438,7 @@
             const disRaw = (norm["disabled"] || norm["status"] || "").toLowerCase();
             const disabled = (disRaw === "yes" || disRaw === "true" || disRaw === "1" || disRaw === "disabled") ? "yes" : "no";
 
-            parsedSecrets.push({ name, password, service, profile, comment, disabled });
+            parsedSecrets.push({ name, password, service, profile, comment, disabled, sourceFile: file.name });
           }
 
           if (!parsedSecrets.length) {
@@ -1293,16 +1446,28 @@
             return alert("Excel ফাইলে 'name' বা 'username' কলাম পাওয়া যায়নি।");
           }
 
-          const res = await saveNewSecretsWithAutoReject(parsedSecrets, true);
+          const res = await saveNewSecretsWithAutoReject(parsedSecrets, true, null, file.name);
           if (!res.ok) return;
 
           const totalRejected = res.rejectedCommonName + res.rejectedDuplicateComment;
-          addLog("ppp,info", `Excel imported ${res.addedCount} new users, auto-rejected ${totalRejected} duplicates (Total: ${secrets.length})`);
+          await recordUploadedFileMeta({
+            id: `${file.name}_${Date.now()}`,
+            fileName: file.name,
+            fileSize: file.size || 0,
+            totalRows: rows.length,
+            parsedCount: parsedSecrets.length,
+            addedCount: res.addedCount,
+            rejectedCount: totalRejected,
+            uploadedAt: Date.now()
+          });
+
+          addLog("ppp,info", `File "${file.name}" uploaded: +${res.addedCount} saved, ${totalRejected} duplicates rejected (Total: ${secrets.length})`);
           alert(
-            `সফলভাবে ${res.addedCount} জন নতুন ইউজার Firebase Cloud-এ সেভ হয়েছে!\n` +
+            `ফাইল: ${file.name}\n` +
+            `সফলভাবে ${res.addedCount} জন নতুন ইউজার Firebase Real-Time Database-এ সেভ হয়েছে!\n` +
             `অটো-রিজেক্ট (কমন Name): ${res.rejectedCommonName}\n` +
             `অটো-রিজেক্ট (একই Name + Comment): ${res.rejectedDuplicateComment}\n` +
-            `মোট স্থায়ী ইউজার: ${secrets.length}`
+            `আপলোড হিস্টোরি "Uploaded Files" ট্যাব ও "Files" উইন্ডোতে যুক্ত হয়েছে।`
           );
         } catch (err) {
           console.error(err);
@@ -1509,8 +1674,11 @@
       win.addEventListener("mousedown", () => bringToFront(win));
 
       if (type === "ppp") {
-        win.style.left = "12px"; win.style.top = "12px"; win.style.width = "860px"; win.style.height = "430px";
+        win.style.left = "12px"; win.style.top = "12px"; win.style.width = "880px"; win.style.height = "440px";
         win.innerHTML = buildPPPWindowHTML();
+      } else if (type === "files") {
+        win.style.left = "36px"; win.style.top = "36px"; win.style.width = "760px"; win.style.height = "360px";
+        win.innerHTML = buildFilesWindowHTML();
       } else if (type === "terminal") {
         win.style.left = "60px"; win.style.top = "60px"; win.style.width = "720px"; win.style.height = "370px";
         win.innerHTML = buildTerminalWindowHTML();
@@ -1544,6 +1712,37 @@
       if (dockBtn) dockBtn.remove();
     }
 
+    function buildFilesWindowHTML() {
+      return `
+        <div class="win-titlebar" ondblclick="toggleMaximizeWindow('files')">
+          <span>Files - Uploaded Excel / CSV History (Firebase Real-Time)</span>
+          ${winTitleControls("files", "Files")}
+        </div>
+        <div class="win-body">
+          <div class="win-subbar">
+            <button class="win-btn" onclick="triggerExcelUpload()">📊 Upload New Excel/CSV</button>
+            <button class="win-btn" onclick="downloadSampleExcelTemplate()">📥 Sample XLSX</button>
+          </div>
+          <div class="table-container">
+            <table class="wb-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>File Name</th>
+                  <th>Size</th>
+                  <th>Rows</th>
+                  <th>Added</th>
+                  <th>Rejected</th>
+                  <th>Uploaded At</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="winFilesTbody"></tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
     function buildPPPWindowHTML() {
       return `
         <div class="win-titlebar" ondblclick="toggleMaximizeWindow('ppp')">
@@ -1555,6 +1754,7 @@
             <div class="win-tab active" onclick="switchPPPTab('secrets', this)">Secrets</div>
             <div class="win-tab" onclick="switchPPPTab('profiles', this)">Profiles</div>
             <div class="win-tab" onclick="switchPPPTab('active', this)">Active Connections</div>
+            <div class="win-tab" onclick="switchPPPTab('files', this)">Uploaded Files</div>
           </div>
           <div id="ppp-tab-secrets" style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
             <div class="win-subbar">
@@ -1586,6 +1786,7 @@
                     <th>Service</th>
                     <th>Profile</th>
                     <th>Comment</th>
+                    <th>Source File</th>
                   </tr>
                 </thead>
                 <tbody id="pppSecretsTbody"></tbody>
@@ -1593,7 +1794,7 @@
             </div>
             <div class="win-footer-bar">
               <span id="pppCountText">0 items</span>
-              <span>Firebase Cloud Stored | Auto-Reject Common Name &amp; Duplicate | Shift+A</span>
+              <span>Firebase Real-Time Sync | Uploaded Files Visible | Shift+A</span>
             </div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;flex-direction:column;overflow:hidden;">
@@ -1615,17 +1816,41 @@
               </table>
             </div>
           </div>
+          <div id="ppp-tab-files" style="display:none;flex:1;flex-direction:column;overflow:hidden;">
+            <div class="win-subbar">
+              <button class="win-btn" onclick="triggerExcelUpload()">📊 Upload New Excel/CSV</button>
+              <button class="win-btn" onclick="downloadSampleExcelTemplate()">📥 Sample XLSX</button>
+            </div>
+            <div class="table-container">
+              <table class="wb-table">
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>File Name</th>
+                    <th>Size</th>
+                    <th>Rows</th>
+                    <th>Added</th>
+                    <th>Rejected</th>
+                    <th>Uploaded At</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="pppUploadedFilesTbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>`;
     }
 
     function switchPPPTab(tabName, el) {
       el.parentElement.querySelectorAll(".win-tab").forEach((t) => t.classList.remove("active"));
       el.classList.add("active");
-      ["secrets", "profiles", "active"].forEach((t) => {
+      ["secrets", "profiles", "active", "files"].forEach((t) => {
         const pane = document.getElementById("ppp-tab-" + t);
         if (pane) pane.style.display = t === tabName ? "flex" : "none";
       });
       if (tabName === "profiles") renderProfilesTable();
+      if (tabName === "files") renderUploadedFilesTables();
     }
 
     function buildTerminalWindowHTML() {
@@ -1642,7 +1867,7 @@
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Stored in Firebase Cloud; auto-rejects common Name &amp; duplicate Name+Comment)
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase Real-Time DB; auto-rejects common Name &amp; duplicate Name+Comment)
 Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
@@ -1717,6 +1942,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
             <td>${escapeHtml(s.service || "pppoe")}</td>
             <td>${escapeHtml(s.profile || "default")}</td>
             <td>${escapeHtml(s.comment || "")}</td>
+            <td>${escapeHtml(s.sourceFile || "Manual")}</td>
           </tr>`;
       }).join("");
 
@@ -1750,6 +1976,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
     function refreshOpenWindows() {
       renderPPPTable();
       renderProfilesTable();
+      renderUploadedFilesTables();
       renderLogTable();
     }
 
@@ -1796,7 +2023,8 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         service: document.getElementById("mService").value,
         profile: document.getElementById("mProfile").value,
         comment: commentVal,
-        disabled: document.getElementById("mDisabled").checked ? "yes" : "no"
+        disabled: document.getElementById("mDisabled").checked ? "yes" : "no",
+        sourceFile: "Manual Entry"
       };
 
       const dupCheck = filterUniqueNonDuplicateSecrets([item], secrets, { allowEditName: editingOriginalName });
@@ -1809,14 +2037,14 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         await removeMultipleSecretsByNames([editingOriginalName], false);
       }
 
-      const res = await saveNewSecretsWithAutoReject([item], false, editingOriginalName);
+      const res = await saveNewSecretsWithAutoReject([item], false, editingOriginalName, "Manual Entry");
       if (!res.ok) return;
 
       selectedNames.clear();
       selectedNames.add(item.name);
       openWindow("ppp");
       renderPPPTable();
-      addLog("ppp,info", `secret ${item.name} saved to Firebase Cloud`);
+      addLog("ppp,info", `secret ${item.name} saved to Firebase Real-Time DB`);
       closeSecretModal();
     }
 
@@ -1891,7 +2119,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
       if (parsed.length > 0) {
         appendTerm(`Parsing ${parsed.length} entry(s) with auto-duplicate check...`, "#ffff55");
         openWindow("ppp");
-        const res = await saveNewSecretsWithAutoReject(parsed, parsed.length > 200);
+        const res = await saveNewSecretsWithAutoReject(parsed, parsed.length > 200, null, "Terminal");
         if (!res.ok) {
           appendTerm(`Save failed: ${res.error || "Firebase error"}`, "#ff5555");
           return;
@@ -1899,7 +2127,7 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         renderPPPTable();
         const rejectedTotal = res.rejectedCommonName + res.rejectedDuplicateComment;
         appendTerm(
-          `Saved ${res.addedCount} new secret(s) to Firebase Cloud (${res.syncedCount} synced). ` +
+          `Saved ${res.addedCount} new secret(s) to Firebase Real-Time DB (${res.syncedCount} synced). ` +
           `Auto-rejected: ${rejectedTotal} (Common Name: ${res.rejectedCommonName}, Duplicate Name+Comment: ${res.rejectedDuplicateComment}). Total: ${secrets.length}.`,
           "#55ff55"
         );
