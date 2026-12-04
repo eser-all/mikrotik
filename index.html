@@ -1,0 +1,1167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WinBox Web Studio - Login & RouterOS Manager</title>
+  <style>
+    :root {
+      --win-bg: #f0f0f0;
+      --win-border-light: #ffffff;
+      --win-border-dark: #808080;
+      --win-border-darker: #404040;
+      --workspace-bg: #9e9e9e;
+      --navy-grad: linear-gradient(180deg, #0a246a 0%, #000080 100%);
+      --title-active: linear-gradient(90deg, #0a246a 0%, #3a6ea5 100%);
+      --selection-bg: #316ac5;
+      --text-main: #111111;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: Tahoma, "Segoe UI", Arial, sans-serif;
+      font-size: 12px;
+      color: var(--text-main);
+      background: var(--workspace-bg);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Login Screen Overlay */
+    #loginScreen {
+      position: fixed;
+      inset: 0;
+      background: #4b5563;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10000;
+      padding: 12px;
+    }
+    .login-win {
+      width: 380px;
+      max-width: 100%;
+      background: var(--win-bg);
+      border-top: 2px solid #fff;
+      border-left: 2px solid #fff;
+      border-right: 2px solid #404040;
+      border-bottom: 2px solid #404040;
+      box-shadow: 4px 4px 14px rgba(0,0,0,0.45);
+    }
+    .login-banner {
+      background: var(--navy-grad);
+      color: #fff;
+      padding: 10px 14px;
+      font-weight: bold;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .login-body {
+      padding: 14px;
+    }
+    .login-field {
+      margin-bottom: 10px;
+    }
+    .login-field label {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }
+    .login-error {
+      color: #b91c1c;
+      background: #fee2e2;
+      border: 1px solid #fca5a5;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      margin-bottom: 10px;
+      display: none;
+      user-select: text;
+    }
+
+    /* App Wrapper (Hidden until logged in) */
+    #appWrapper {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .top-menubar {
+      background: var(--win-bg);
+      border-bottom: 1px solid var(--win-border-dark);
+      padding: 2px 6px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      height: 22px;
+    }
+    .top-menubar span {
+      cursor: pointer;
+      padding: 1px 4px;
+    }
+    .top-menubar span:hover {
+      background: var(--selection-bg);
+      color: #fff;
+    }
+
+    .top-toolbar {
+      background: var(--win-bg);
+      border-bottom: 1px solid var(--win-border-dark);
+      padding: 3px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 30px;
+      gap: 6px;
+      overflow-x: auto;
+    }
+    .toolbar-left, .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .win-btn {
+      background: var(--win-bg);
+      border-top: 1px solid var(--win-border-light);
+      border-left: 1px solid var(--win-border-light);
+      border-right: 1px solid var(--win-border-dark);
+      border-bottom: 1px solid var(--win-border-dark);
+      padding: 2px 8px;
+      font-size: 11.5px;
+      cursor: pointer;
+      color: #000;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 22px;
+    }
+    .win-btn:active, .win-btn.active {
+      border-top: 1px solid var(--win-border-dark);
+      border-left: 1px solid var(--win-border-dark);
+      border-right: 1px solid var(--win-border-light);
+      border-bottom: 1px solid var(--win-border-light);
+      background: #e2e2e2;
+    }
+    .status-box {
+      background: #fff;
+      border-top: 1px solid var(--win-border-dark);
+      border-left: 1px solid var(--win-border-dark);
+      border-right: 1px solid var(--win-border-light);
+      border-bottom: 1px solid var(--win-border-light);
+      padding: 1px 6px;
+      font-size: 11px;
+      height: 20px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .db-pill {
+      padding: 1px 7px;
+      font-size: 11px;
+      font-weight: bold;
+      border: 1px solid var(--win-border-dark);
+      background: #d1e7dd;
+      color: #0f5132;
+    }
+
+    .main-area {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+    .vertical-brand-strip {
+      width: 24px;
+      background: var(--navy-grad);
+      color: #c8d6f5;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 14px;
+      border-right: 1px solid #000040;
+      flex-shrink: 0;
+    }
+    .vertical-brand-strip span {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      font-size: 15px;
+      letter-spacing: 0.5px;
+      font-weight: 500;
+    }
+    .sidebar {
+      width: 156px;
+      background: var(--win-bg);
+      border-right: 1px solid var(--win-border-dark);
+      overflow-y: auto;
+      padding: 2px;
+      flex-shrink: 0;
+    }
+    .menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 3px 6px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      font-size: 11.5px;
+      height: 22px;
+    }
+    .menu-item:hover {
+      background: #dce8fc;
+      border-color: #7da2ce;
+    }
+    .menu-item.selected {
+      background: var(--selection-bg);
+      color: #fff;
+    }
+    .menu-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .menu-sep {
+      height: 1px;
+      background: #cfcfcf;
+      margin: 3px 4px;
+    }
+
+    .workspace {
+      flex: 1;
+      background: var(--workspace-bg);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .win-window {
+      position: absolute;
+      background: var(--win-bg);
+      border-top: 2px solid var(--win-border-light);
+      border-left: 2px solid var(--win-border-light);
+      border-right: 2px solid var(--win-border-darker);
+      border-bottom: 2px solid var(--win-border-darker);
+      box-shadow: 2px 2px 8px rgba(0,0,0,0.35);
+      display: flex;
+      flex-direction: column;
+      min-width: 340px;
+      min-height: 220px;
+    }
+    .win-titlebar {
+      background: var(--title-active);
+      color: #fff;
+      padding: 3px 6px;
+      font-weight: bold;
+      font-size: 11.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: move;
+      height: 22px;
+    }
+    .win-ctrl-btn {
+      width: 16px;
+      height: 15px;
+      background: var(--win-bg);
+      color: #000;
+      border-top: 1px solid #fff;
+      border-left: 1px solid #fff;
+      border-right: 1px solid #404040;
+      border-bottom: 1px solid #404040;
+      font-size: 10px;
+      line-height: 12px;
+      text-align: center;
+      cursor: pointer;
+      padding: 0;
+      font-weight: bold;
+    }
+    .win-body {
+      padding: 6px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .win-tabs {
+      display: flex;
+      gap: 2px;
+      border-bottom: 1px solid var(--win-border-dark);
+      margin-bottom: 6px;
+    }
+    .win-tab {
+      padding: 3px 10px;
+      background: #e4e4e4;
+      border-top: 1px solid var(--win-border-light);
+      border-left: 1px solid var(--win-border-light);
+      border-right: 1px solid var(--win-border-dark);
+      cursor: pointer;
+      font-size: 11.5px;
+    }
+    .win-tab.active {
+      background: var(--win-bg);
+      font-weight: bold;
+      position: relative;
+      top: 1px;
+    }
+    .win-subbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+      align-items: center;
+    }
+    .win-input {
+      background: #fff;
+      border-top: 1px solid var(--win-border-dark);
+      border-left: 1px solid var(--win-border-dark);
+      border-right: 1px solid var(--win-border-light);
+      border-bottom: 1px solid var(--win-border-light);
+      padding: 3px 6px;
+      font-size: 11.5px;
+      font-family: Tahoma, sans-serif;
+      user-select: text;
+      width: 100%;
+    }
+    .table-container {
+      flex: 1;
+      background: #fff;
+      border-top: 1px solid var(--win-border-dark);
+      border-left: 1px solid var(--win-border-dark);
+      border-right: 1px solid var(--win-border-light);
+      border-bottom: 1px solid var(--win-border-light);
+      overflow: auto;
+    }
+    table.wb-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      user-select: text;
+    }
+    table.wb-table th {
+      background: var(--win-bg);
+      border-right: 1px solid #c0c0c0;
+      border-bottom: 1px solid #808080;
+      padding: 3px 6px;
+      text-align: left;
+      font-weight: normal;
+      position: sticky;
+      top: 0;
+    }
+    table.wb-table td {
+      padding: 3px 6px;
+      border-bottom: 1px solid #efefef;
+      white-space: nowrap;
+    }
+    table.wb-table tr:hover { background: #e8f1ff; }
+    table.wb-table tr.disabled-row td { color: #888; font-style: italic; }
+    table.wb-table tr.selected-row { background: var(--selection-bg) !important; color: #fff !important; }
+    table.wb-table tr.selected-row td { color: #fff !important; }
+
+    .term-screen {
+      flex: 1;
+      background: #000;
+      color: #dcdcdc;
+      font-family: Consolas, "Lucida Console", monospace;
+      font-size: 12px;
+      padding: 8px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      line-height: 1.4;
+    }
+    .term-input-bar {
+      display: flex;
+      background: #000;
+      border-top: 1px solid #333;
+      padding: 4px 8px;
+      align-items: center;
+      gap: 6px;
+    }
+    .term-prompt {
+      color: #55ff55;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .term-cmd-input {
+      flex: 1;
+      background: #000;
+      color: #fff;
+      border: none;
+      outline: none;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      user-select: text;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.25);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+    }
+    .modal-box {
+      width: 390px;
+      max-width: 95vw;
+      background: var(--win-bg);
+      border-top: 2px solid #fff;
+      border-left: 2px solid #fff;
+      border-right: 2px solid #404040;
+      border-bottom: 2px solid #404040;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 100px 1fr;
+      gap: 6px 8px;
+      align-items: center;
+      padding: 10px;
+    }
+    .form-grid label { text-align: right; font-size: 11.5px; }
+    .win-footer-bar {
+      font-size: 11px;
+      padding-top: 4px;
+      color: #333;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    @media (max-width: 720px) {
+      .sidebar { width: 125px; }
+      .win-window { left: 6px !important; top: 6px !important; width: calc(100% - 12px) !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Login Page -->
+  <div id="loginScreen">
+    <div class="login-win">
+      <div class="login-banner">
+        <span>RouterOS WinBox - Login</span>
+        <span>mikrotik-edd0c</span>
+      </div>
+      <form class="login-body" onsubmit="handleLogin(event)">
+        <div id="loginError" class="login-error"></div>
+
+        <div class="login-field">
+          <label for="loginEmail">Email / Login ID:</label>
+          <input id="loginEmail" type="email" class="win-input" required placeholder="admin@example.com" />
+        </div>
+
+        <div class="login-field">
+          <label for="loginPassword">Password:</label>
+          <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
+          <span style="font-size:11px;color:#444;">Firebase Auth Protected</span>
+          <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main WinBox App -->
+  <div id="appWrapper">
+    <div class="top-menubar">
+      <span onclick="openWindow('ppp')">Session</span>
+      <span onclick="openWindow('firebase')">Settings</span>
+      <span onclick="openWindow('terminal')">Terminal</span>
+    </div>
+
+    <div class="top-toolbar">
+      <div class="toolbar-left">
+        <button class="win-btn" title="Undo" onclick="undoAction()">↶</button>
+        <button class="win-btn" title="Redo" onclick="addLog('system,info', 'Redo queue is empty')">↷</button>
+        <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
+        <span>Session:</span>
+        <span class="status-box" id="sessionName">admin@MikroTik</span>
+        <span id="dbBadge" class="db-pill">Firebase: mikrotik-edd0c</span>
+        <button class="win-btn" onclick="handleLogout()">Logout</button>
+      </div>
+      <div class="toolbar-right">
+        <span>Date:</span>
+        <span class="status-box" id="liveDate">Dec/04/2026</span>
+        <span>Time:</span>
+        <span class="status-box" id="liveTime">13:34:00</span>
+      </div>
+    </div>
+
+    <div class="main-area">
+      <div class="vertical-brand-strip">
+        <span>RouterOS WinBox</span>
+      </div>
+
+      <div class="sidebar" id="sidebarMenu"></div>
+      <div class="workspace" id="workspace"></div>
+    </div>
+  </div>
+
+  <!-- New / Edit PPP Secret Modal -->
+  <div class="modal-backdrop" id="secretModal">
+    <div class="modal-box">
+      <div class="win-titlebar">
+        <span id="modalTitle">New PPP Secret</span>
+        <div class="win-controls">
+          <button class="win-ctrl-btn" onclick="closeSecretModal()">×</button>
+        </div>
+      </div>
+      <form id="secretForm" onsubmit="saveSecretFromModal(event)">
+        <div class="form-grid">
+          <label>Name:</label>
+          <input class="win-input" id="mName" required placeholder="em385" />
+
+          <label>Password:</label>
+          <input class="win-input" id="mPassword" required placeholder="385385" />
+
+          <label>Service:</label>
+          <select class="win-input" id="mService">
+            <option value="pppoe" selected>pppoe</option>
+            <option value="any">any</option>
+            <option value="l2tp">l2tp</option>
+            <option value="pptp">pptp</option>
+          </select>
+
+          <label>Profile:</label>
+          <select class="win-input" id="mProfile">
+            <option value="23MBps">23MBps</option>
+            <option value="24MBps">24MBps</option>
+            <option value="25Mbps">25Mbps</option>
+            <option value="default">default</option>
+          </select>
+
+          <label>Comment:</label>
+          <input class="win-input" id="mComment" placeholder="Customer Name, Mobile, Date, Bill" />
+
+          <label>Status:</label>
+          <div>
+            <label style="text-align:left;display:inline-flex;align-items:center;gap:5px;">
+              <input type="checkbox" id="mDisabled" checked /> Disabled (yes)
+            </label>
+          </div>
+        </div>
+        <div style="padding: 6px 10px 10px; display:flex; justify-content:flex-end; gap:6px; border-top:1px solid #ccc;">
+          <button type="submit" class="win-btn">OK</button>
+          <button type="button" class="win-btn" onclick="closeSecretModal()">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Firebase Compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <script>
+    // Your Firebase Configuration
+    const firebaseConfig = {
+      apiKey: "AIzaSyB8RRvFn-fPAVtM07NyO2_Nl7Lcbd2HHVY",
+      authDomain: "mikrotik-edd0c.firebaseapp.com",
+      databaseURL: "https://mikrotik-edd0c-default-rtdb.firebaseio.com",
+      projectId: "mikrotik-edd0c",
+      storageBucket: "mikrotik-edd0c.firebasestorage.app",
+      messagingSenderId: "1019192890296",
+      appId: "1:1019192890296:web:4f7f65d4173c2407e4354d",
+      measurementId: "G-SY78FP2BJW"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+
+    const SIDEBAR_ITEMS = [
+      { id: "quickset", label: "Quick Set", icon: "🪄" },
+      { id: "wifi", label: "WiFi", icon: "📶" },
+      { id: "interfaces", label: "Interfaces", icon: "🔌" },
+      { id: "wireguard", label: "WireGuard", icon: "🛡️" },
+      { id: "bridge", label: "Bridge", icon: "🔀" },
+      { id: "ppp", label: "PPP", icon: "🔁" },
+      { id: "switch", label: "Switch", icon: "🎛️" },
+      { id: "mesh", label: "Mesh", icon: "🕸️" },
+      { id: "ip", label: "IP", icon: "🌐" },
+      { id: "ipv6", label: "IPv6", icon: "6️⃣" },
+      { id: "mpls", label: "MPLS", icon: "⚪" },
+      { id: "routing", label: "Routing", icon: "↪️" },
+      { id: "system", label: "System", icon: "⚙️" },
+      { id: "queues", label: "Queues", icon: "📊" },
+      { id: "files", label: "Files", icon: "📁" },
+      { id: "log", label: "Log", icon: "📋" },
+      { id: "radius", label: "RADIUS", icon: "🔑" },
+      { id: "tools", label: "Tools", icon: "🛠️" },
+      { id: "terminal", label: "New Terminal", icon: "⬛" },
+      { id: "dot1x", label: "Dot1X", icon: "🎯" },
+      { id: "supout", label: "Make Supout.rif", icon: "📄" },
+      { id: "newwinbox", label: "New WinBox", icon: "🪟" },
+      { id: "exit", label: "Exit", icon: "🚪" }
+    ];
+
+    let secrets = [];
+    let selectedSecretName = null;
+    let editingOriginalName = null;
+    let undoStack = [];
+    let safeMode = false;
+    let zCounter = 10;
+    let dbSubscribed = false;
+    let systemLogs = [
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized for mikrotik-edd0c" }
+    ];
+
+    // Auth State Listener
+    auth.onAuthStateChanged((user) => {
+      if (user) {
+        document.getElementById("loginScreen").style.display = "none";
+        document.getElementById("appWrapper").style.display = "flex";
+        document.getElementById("sessionName").textContent = `${user.email}@MikroTik`;
+        addLog("system,info,account", `user ${user.email} logged in`);
+        startRealtimeSync();
+        if (!document.getElementById("win-ppp")) {
+          openWindow("ppp");
+          openWindow("terminal");
+        }
+      } else {
+        document.getElementById("appWrapper").style.display = "none";
+        document.getElementById("loginScreen").style.display = "flex";
+      }
+    });
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const errBox = document.getElementById("loginError");
+      errBox.style.display = "none";
+      const email = document.getElementById("loginEmail").value.trim();
+      const pass = document.getElementById("loginPassword").value;
+
+      try {
+        await auth.signInWithEmailAndPassword(email, pass);
+      } catch (err) {
+        errBox.textContent = err.message || "Login failed. Check Email/Password.";
+        errBox.style.display = "block";
+      }
+    }
+
+    async function handleLogout() {
+      await auth.signOut();
+    }
+
+    function startRealtimeSync() {
+      if (dbSubscribed) return;
+      dbSubscribed = true;
+      db.ref("mikrotik/pppSecrets").on("value", (snap) => {
+        const val = snap.val() || {};
+        secrets = Object.values(val);
+        refreshOpenWindows();
+      }, (err) => {
+        console.error(err);
+        addLog("system,error", "Firebase DB read error: " + err.message);
+      });
+    }
+
+    async function upsertSecret(item) {
+      const safeKey = item.name.replace(/[.#$/\[\]]/g, "_");
+      await db.ref("mikrotik/pppSecrets/" + safeKey).set(item);
+    }
+
+    async function removeSecretByName(name) {
+      const safeKey = name.replace(/[.#$/\[\]]/g, "_");
+      await db.ref("mikrotik/pppSecrets/" + safeKey).remove();
+    }
+
+    function parseMikrotikCommands(raw) {
+      const cleaned = raw.replace(/\r\n/g, "\n").trim();
+      const blocks = cleaned
+        .split(/(?=\badd\s+)/gi)
+        .map((line) => line.replace(/\n+/g, " ").trim())
+        .filter((line) => /^add\s+/i.test(line));
+
+      const results = [];
+      for (const block of blocks) {
+        const body = block.replace(/^add\s+/i, "");
+        const rec = {
+          name: "",
+          password: "",
+          service: "pppoe",
+          profile: "default",
+          disabled: "no",
+          comment: ""
+        };
+        const regex = /([\w-]+)=(?:"([^"]*)"|(\S+))/g;
+        let m;
+        while ((m = regex.exec(body)) !== null) {
+          const k = m[1].toLowerCase();
+          const v = m[2] !== undefined ? m[2] : m[3];
+          if (k === "name") rec.name = v;
+          else if (k === "password") rec.password = v;
+          else if (k === "service") rec.service = v;
+          else if (k === "profile") rec.profile = v;
+          else if (k === "disabled") rec.disabled = v.toLowerCase() === "yes" ? "yes" : "no";
+          else if (k === "comment") rec.comment = v;
+        }
+        if (rec.name) results.push(rec);
+      }
+      return results;
+    }
+
+    function nowTimeStr() {
+      return new Date().toTimeString().split(" ")[0];
+    }
+    function updateClock() {
+      const d = new Date();
+      const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+      document.getElementById("liveDate").textContent =
+        `${months[d.getMonth()]}/${String(d.getDate()).padStart(2,"0")}/${d.getFullYear()}`;
+      document.getElementById("liveTime").textContent = nowTimeStr();
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function renderSidebar() {
+      const box = document.getElementById("sidebarMenu");
+      box.innerHTML = SIDEBAR_ITEMS.map((item) => {
+        const sep = ["mesh", "queues", "tools", "terminal"].includes(item.id)
+          ? '<div class="menu-sep"></div>' : "";
+        return `
+          ${sep}
+          <div class="menu-item" id="menu-${item.id}" onclick="handleMenuClick('${item.id}')">
+            <div class="menu-left">
+              <span>${item.icon}</span>
+              <span>${item.label}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function handleMenuClick(id) {
+      document.querySelectorAll(".menu-item").forEach((el) => el.classList.remove("selected"));
+      const el = document.getElementById("menu-" + id);
+      if (el) el.classList.add("selected");
+
+      if (id === "exit") {
+        document.getElementById("workspace").innerHTML = "";
+        return;
+      }
+      if (id === "newwinbox") {
+        window.open(window.location.href, "_blank");
+        return;
+      }
+      if (id === "supout") {
+        downloadExportFile();
+        return;
+      }
+      openWindow(id);
+    }
+
+    function bringToFront(winEl) {
+      winEl.style.zIndex = ++zCounter;
+    }
+
+    function makeDraggable(winEl) {
+      const bar = winEl.querySelector(".win-titlebar");
+      let offsetX = 0, offsetY = 0, dragging = false;
+      bar.addEventListener("mousedown", (e) => {
+        if (e.target.classList.contains("win-ctrl-btn")) return;
+        dragging = true;
+        bringToFront(winEl);
+        offsetX = e.clientX - winEl.offsetLeft;
+        offsetY = e.clientY - winEl.offsetTop;
+      });
+      document.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const ws = document.getElementById("workspace");
+        winEl.style.left = Math.min(Math.max(0, e.clientX - offsetX), Math.max(0, ws.clientWidth - 120)) + "px";
+        winEl.style.top = Math.min(Math.max(0, e.clientY - offsetY), Math.max(0, ws.clientHeight - 40)) + "px";
+      });
+      document.addEventListener("mouseup", () => { dragging = false; });
+    }
+
+    function openWindow(type) {
+      const existing = document.getElementById("win-" + type);
+      if (existing) {
+        bringToFront(existing);
+        refreshOpenWindows();
+        return;
+      }
+      const ws = document.getElementById("workspace");
+      const win = document.createElement("div");
+      win.className = "win-window";
+      win.id = "win-" + type;
+      win.style.zIndex = ++zCounter;
+      win.addEventListener("mousedown", () => bringToFront(win));
+
+      if (type === "ppp") {
+        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "740px"; win.style.height = "400px";
+        win.innerHTML = buildPPPWindowHTML();
+      } else if (type === "terminal") {
+        win.style.left = "60px"; win.style.top = "60px"; win.style.width = "700px"; win.style.height = "360px";
+        win.innerHTML = buildTerminalWindowHTML();
+      } else if (type === "log") {
+        win.style.left = "45px"; win.style.top = "45px"; win.style.width = "620px"; win.style.height = "310px";
+        win.innerHTML = buildLogWindowHTML();
+      } else {
+        const item = SIDEBAR_ITEMS.find((x) => x.id === type) || { label: type.toUpperCase() };
+        win.style.left = "40px"; win.style.top = "35px"; win.style.width = "500px"; win.style.height = "260px";
+        win.innerHTML = `
+          <div class="win-titlebar">
+            <span>${item.label}</span>
+            <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('${type}')">×</button></div>
+          </div>
+          <div class="win-body">
+            <div class="table-container" style="padding:10px;">
+              <p style="margin:0 0 6px;"><b>${item.label}</b> module ready.</p>
+              <p style="margin:0;">Use <b>PPP</b> to manage secrets and <b>New Terminal</b> to upload or export commands.</p>
+            </div>
+          </div>`;
+      }
+      ws.appendChild(win);
+      makeDraggable(win);
+      refreshOpenWindows();
+    }
+
+    function closeWindow(type) {
+      const el = document.getElementById("win-" + type);
+      if (el) el.remove();
+    }
+
+    function buildPPPWindowHTML() {
+      return `
+        <div class="win-titlebar">
+          <span>PPP &lt;admin@MikroTik&gt;</span>
+          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('ppp')">×</button></div>
+        </div>
+        <div class="win-body">
+          <div class="win-tabs">
+            <div class="win-tab active" onclick="switchPPPTab('secrets', this)">Secrets</div>
+            <div class="win-tab" onclick="switchPPPTab('profiles', this)">Profiles</div>
+            <div class="win-tab" onclick="switchPPPTab('active', this)">Active Connections</div>
+          </div>
+          <div id="ppp-tab-secrets" style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
+            <div class="win-subbar">
+              <button class="win-btn" onclick="openSecretModal()">➕ Add</button>
+              <button class="win-btn" onclick="editSelectedSecret()">✏️ Edit</button>
+              <button class="win-btn" onclick="deleteSelectedSecret()">➖ Remove</button>
+              <button class="win-btn" onclick="toggleSelectedDisabled('no')">✔ Enable</button>
+              <button class="win-btn" onclick="toggleSelectedDisabled('yes')">✖ Disable</button>
+              <button class="win-btn" onclick="openWindow('terminal')">⬛ Terminal</button>
+              <button class="win-btn" onclick="downloadExportFile()">💾 Export</button>
+              <input class="win-input" id="pppSearch" placeholder="Search..." oninput="renderPPPTable()" style="margin-left:auto;width:160px;" />
+            </div>
+            <div class="table-container">
+              <table class="wb-table">
+                <thead>
+                  <tr><th style="width:28px;">Flags</th><th>Name</th><th>Password</th><th>Service</th><th>Profile</th><th>Comment</th></tr>
+                </thead>
+                <tbody id="pppSecretsTbody"></tbody>
+              </table>
+            </div>
+            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase Sync Active</span></div>
+          </div>
+          <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
+            <div class="table-container">
+              <table class="wb-table">
+                <thead><tr><th>Name</th><th>Rate Limit</th></tr></thead>
+                <tbody><tr><td>default</td><td>unlimited</td></tr><tr><td>23MBps</td><td>23M/23M</td></tr><tr><td>24MBps</td><td>24M/24M</td></tr><tr><td>25Mbps</td><td>25M/25M</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div id="ppp-tab-active" style="display:none;flex:1;overflow:auto;">
+            <div class="table-container">
+              <table class="wb-table">
+                <thead><tr><th>Name</th><th>Service</th><th>Address</th></tr></thead>
+                <tbody id="pppActiveTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function switchPPPTab(tabName, el) {
+      el.parentElement.querySelectorAll(".win-tab").forEach((t) => t.classList.remove("active"));
+      el.classList.add("active");
+      ["secrets", "profiles", "active"].forEach((t) => {
+        const pane = document.getElementById("ppp-tab-" + t);
+        if (pane) pane.style.display = t === tabName ? "flex" : "none";
+      });
+    }
+
+    function buildTerminalWindowHTML() {
+      return `
+        <div class="win-titlebar">
+          <span>Terminal - admin@MikroTik</span>
+          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('terminal')">×</button></div>
+        </div>
+        <div class="win-body" style="padding:2px;">
+          <div class="win-subbar" style="padding:2px 4px;margin-bottom:2px;">
+            <button class="win-btn" onclick="pasteSampleToTerminal()">Sample Lines</button>
+            <button class="win-btn" onclick="executeTerminalCommand('/ppp secret export')">/ppp secret export</button>
+            <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
+            <button class="win-btn" onclick="clearTermScreen()">Clear</button>
+          </div>
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase: mikrotik-edd0c)
+Paste 'add comment=...' lines below and press Enter.
+</div>
+          <div class="term-input-bar">
+            <span class="term-prompt">[admin@MikroTik] /ppp secret&gt;</span>
+            <textarea class="term-cmd-input" id="termCmdBox" rows="2" placeholder='add comment="..." disabled=yes name=em385 ...' onkeydown="handleTermKey(event)"></textarea>
+            <button class="win-btn" onclick="submitTermBox()">Run</button>
+          </div>
+        </div>`;
+    }
+
+    function buildLogWindowHTML() {
+      return `
+        <div class="win-titlebar">
+          <span>Log</span>
+          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('log')">×</button></div>
+        </div>
+        <div class="win-body">
+          <div class="table-container">
+            <table class="wb-table">
+              <thead><tr><th style="width:85px;">Time</th><th style="width:140px;">Topics</th><th>Message</th></tr></thead>
+              <tbody id="logTbody"></tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    function renderPPPTable() {
+      const tbody = document.getElementById("pppSecretsTbody");
+      if (!tbody) return;
+      const q = (document.getElementById("pppSearch")?.value || "").toLowerCase();
+      const filtered = secrets.filter(
+        (s) => (s.name || "").toLowerCase().includes(q) ||
+               (s.comment || "").toLowerCase().includes(q) ||
+               (s.profile || "").toLowerCase().includes(q)
+      );
+      tbody.innerHTML = filtered.map((s) => {
+        const isDisabled = s.disabled === "yes";
+        const isSel = selectedSecretName === s.name;
+        return `
+          <tr class="${isDisabled ? "disabled-row" : ""} ${isSel ? "selected-row" : ""}"
+              onclick="selectSecretRow('${escapeJs(s.name)}')"
+              ondblclick="editSecretByName('${escapeJs(s.name)}')">
+            <td>${isDisabled ? "X" : ""}</td>
+            <td>${escapeHtml(s.name)}</td>
+            <td>${escapeHtml(s.password)}</td>
+            <td>${escapeHtml(s.service || "pppoe")}</td>
+            <td>${escapeHtml(s.profile || "default")}</td>
+            <td>${escapeHtml(s.comment || "")}</td>
+          </tr>`;
+      }).join("");
+
+      const countEl = document.getElementById("pppCountText");
+      if (countEl) countEl.textContent = `${filtered.length} items (Total: ${secrets.length})`;
+
+      const activeBody = document.getElementById("pppActiveTbody");
+      if (activeBody) {
+        activeBody.innerHTML = secrets.filter((s) => s.disabled !== "yes").map((s, i) => `
+          <tr><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.service || "pppoe")}</td><td>10.10.10.${i + 2}</td></tr>
+        `).join("");
+      }
+    }
+
+    function renderLogTable() {
+      const tbody = document.getElementById("logTbody");
+      if (!tbody) return;
+      tbody.innerHTML = systemLogs.slice().reverse().map((l) => `
+        <tr><td>${escapeHtml(l.time)}</td><td>${escapeHtml(l.topics)}</td><td>${escapeHtml(l.message)}</td></tr>
+      `).join("");
+    }
+
+    function refreshOpenWindows() {
+      renderPPPTable();
+      renderLogTable();
+    }
+
+    function selectSecretRow(name) {
+      selectedSecretName = name;
+      renderPPPTable();
+    }
+
+    function openSecretModal(existing = null) {
+      editingOriginalName = existing ? existing.name : null;
+      document.getElementById("modalTitle").textContent = existing ? `PPP Secret <${existing.name}>` : "New PPP Secret";
+      document.getElementById("mName").value = existing ? existing.name : "";
+      document.getElementById("mPassword").value = existing ? existing.password : "";
+      document.getElementById("mService").value = existing ? (existing.service || "pppoe") : "pppoe";
+      document.getElementById("mProfile").value = existing ? (existing.profile || "23MBps") : "23MBps";
+      document.getElementById("mComment").value = existing ? (existing.comment || "") : "";
+      document.getElementById("mDisabled").checked = existing ? existing.disabled === "yes" : true;
+      document.getElementById("secretModal").style.display = "flex";
+    }
+
+    function closeSecretModal() {
+      document.getElementById("secretModal").style.display = "none";
+    }
+
+    function editSelectedSecret() {
+      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
+      editSecretByName(selectedSecretName);
+    }
+
+    function editSecretByName(name) {
+      const found = secrets.find((s) => s.name === name);
+      if (found) openSecretModal(found);
+    }
+
+    async function saveSecretFromModal(e) {
+      e.preventDefault();
+      const item = {
+        name: document.getElementById("mName").value.trim(),
+        password: document.getElementById("mPassword").value.trim(),
+        service: document.getElementById("mService").value,
+        profile: document.getElementById("mProfile").value,
+        comment: document.getElementById("mComment").value.trim(),
+        disabled: document.getElementById("mDisabled").checked ? "yes" : "no"
+      };
+      if (editingOriginalName && editingOriginalName !== item.name) {
+        await removeSecretByName(editingOriginalName);
+      }
+      await upsertSecret(item);
+      addLog("ppp,info", `secret ${item.name} saved`);
+      closeSecretModal();
+    }
+
+    async function deleteSelectedSecret() {
+      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
+      const target = secrets.find((s) => s.name === selectedSecretName);
+      if (target) undoStack.push(target);
+      await removeSecretByName(selectedSecretName);
+      addLog("ppp,info", `secret ${selectedSecretName} removed`);
+      selectedSecretName = null;
+    }
+
+    async function toggleSelectedDisabled(state) {
+      if (!selectedSecretName) return alert("প্রথমে একটি Secret সিলেক্ট করুন।");
+      const target = secrets.find((s) => s.name === selectedSecretName);
+      if (!target) return;
+      target.disabled = state;
+      await upsertSecret(target);
+      addLog("ppp,info", `secret ${target.name} disabled=${state}`);
+    }
+
+    async function undoAction() {
+      const last = undoStack.pop();
+      if (!last) return addLog("system,info", "Nothing to undo");
+      await upsertSecret(last);
+    }
+
+    function toggleSafeMode() {
+      safeMode = !safeMode;
+      document.getElementById("safeModeBtn").classList.toggle("active", safeMode);
+    }
+
+    function handleTermKey(e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submitTermBox();
+      }
+    }
+
+    function submitTermBox() {
+      const box = document.getElementById("termCmdBox");
+      if (!box) return;
+      const val = box.value.trim();
+      if (!val) return;
+      executeTerminalCommand(val);
+      box.value = "";
+    }
+
+    async function executeTerminalCommand(cmd) {
+      appendTerm(`[admin@MikroTik] /ppp secret> ${cmd}`, "#55ffff");
+      const lower = cmd.toLowerCase();
+      if (lower === "clear") return clearTermScreen();
+      if (lower.includes("print")) {
+        return appendTerm(JSON.stringify(secrets, null, 2));
+      }
+      if (lower.includes("export")) {
+        return appendTerm(generateExportScript());
+      }
+      const parsed = parseMikrotikCommands(cmd);
+      if (parsed.length > 0) {
+        for (const item of parsed) await upsertSecret(item);
+        appendTerm(`Saved ${parsed.length} secret(s) to Firebase.`, "#55ff55");
+        addLog("ppp,info", `${parsed.length} secret(s) uploaded via Terminal`);
+        openWindow("ppp");
+        return;
+      }
+      appendTerm(`syntax error: ${cmd.slice(0, 40)}`, "#ff5555");
+    }
+
+    function appendTerm(text, color = "#dcdcdc") {
+      const screen = document.getElementById("termScreen");
+      if (!screen) return;
+      const div = document.createElement("div");
+      div.style.color = color;
+      div.textContent = text;
+      screen.appendChild(div);
+      screen.scrollTop = screen.scrollHeight;
+    }
+
+    function clearTermScreen() {
+      const screen = document.getElementById("termScreen");
+      if (screen) screen.innerHTML = "";
+    }
+
+    function pasteSampleToTerminal() {
+      const box = document.getElementById("termCmdBox");
+      if (!box) return;
+      box.value = `add comment="Sathi Jomir ali school goli 5 tola 01919918388 Dt:03/09/25" disabled=yes
+name=em385 password=385385 profile=23MBps service=pppoe
+add comment="Tareq Memborbari, Mob. 01675244148  DT 07/07/2017 Bill-700" disabled=yes
+name=em386 password=386386 profile=25Mbps service=pppoe
+add comment="Rasel  sohan garments 01752896230  26/5/2022   bill-500tk" disabled=yes
+name=sm365 password=365365 profile=23MBps service=pppoe
+add comment="Abir.buyas complex er bupore 6tala.01701217123.Dt:18/04/2020   bill-500tk"
+disabled=yes name=sm366 password=366366 profile=24MBps service=pppoe`;
+    }
+
+    function generateExportScript() {
+      const lines = ["/ppp secret"];
+      secrets.forEach((s) => {
+        const c = (s.comment || "").replace(/"/g, '\\"');
+        lines.push(`add comment="${c}" disabled=${s.disabled || "no"} name=${s.name} password=${s.password} profile=${s.profile || "default"} service=${s.service || "pppoe"}`);
+      });
+      return lines.join("\n");
+    }
+
+    function downloadExportFile() {
+      const blob = new Blob([generateExportScript()], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "ppp-secrets-export.rsc";
+      a.click();
+    }
+
+    function addLog(topics, message) {
+      systemLogs.push({ time: nowTimeStr(), topics, message });
+      renderLogTable();
+    }
+
+    function escapeHtml(str = "") {
+      return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+    function escapeJs(str = "") {
+      return String(str).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+
+    renderSidebar();
+  </script>
+</body>
+</html>
