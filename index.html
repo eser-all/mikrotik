@@ -168,6 +168,10 @@
       background: #fff3cd;
       color: #664d03;
     }
+    .db-pill.err {
+      background: #fee2e2;
+      color: #991b1b;
+    }
 
     .main-area {
       flex: 1;
@@ -532,7 +536,7 @@
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">18:51:00</span>
+        <span class="status-box" id="liveTime">19:20:00</span>
       </div>
     </div>
 
@@ -641,7 +645,6 @@
     const auth = firebase.auth();
     const db = firebase.database();
 
-    // ব্রাউজার যেন অকারণে স্টোরেজ না মুছে সেজন্য persistent storage অনুরোধ
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
@@ -672,7 +675,6 @@
       { id: "exit", label: "Exit", icon: "🚪" }
     ];
 
-    // IndexedDB Engine (100,000+ records + profiles স্থানীয় ক্যাশ হিসেবে; Firebase মূল ক্লাউড স্টোর)
     const IDB_NAME = "WinBoxPermanentDB";
     const IDB_STORE = "pppSecrets";
     const IDB_PROFILE_STORE = "pppProfiles";
@@ -816,11 +818,13 @@
       { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (Firebase Cloud Persistent + 100k+ Excel)" }
     ];
 
-    function setBadgeStatus(text, isWarn = false) {
+    function setBadgeStatus(text, mode = "ok") {
       const badge = document.getElementById("dbBadge");
       if (!badge) return;
       badge.textContent = text;
-      badge.classList.toggle("warn", isWarn);
+      badge.classList.remove("warn", "err");
+      if (mode === "warn") badge.classList.add("warn");
+      if (mode === "err") badge.classList.add("err");
     }
 
     function updateProgressUI(visible, text = "", percent = 0) {
@@ -834,7 +838,8 @@
     }
 
     function sanitizeKey(name) {
-      return String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
+      const cleaned = String(name || "").trim().replace(/[.#$/\[\]]/g, "_");
+      return cleaned || ("user_" + Date.now());
     }
 
     // Duplicate & Common Name Auto-Reject ফিল্টার:
@@ -932,14 +937,13 @@
         profiles = await loadProfilesFromLocalAndIDB();
         populateProfileSelectOptions();
 
-        // ব্রাউজার ডাটা ক্লিয়ার করা হয়ে থাকলে লোকাল ফাঁকা থাকতে পারে, তাই Firebase রিয়েলটাইম সিঙ্ক দ্রুত লোড করবে
         const localSaved = await loadAllFromIndexedDB();
         if (localSaved.length > 0) {
           secrets = localSaved;
-          setBadgeStatus(`Local + Firebase Syncing (${secrets.length})`);
+          setBadgeStatus(`Local + Firebase Syncing (${secrets.length})`, "warn");
           refreshOpenWindows();
         } else {
-          setBadgeStatus("Restoring from Firebase...");
+          setBadgeStatus("Restoring from Firebase...", "warn");
           updateProgressUI(true, "Restoring saved users from Firebase cloud...", 35);
         }
 
@@ -972,7 +976,7 @@
       await auth.signOut();
     }
 
-    // Firebase কে Permanent Cloud Store হিসেবে সিঙ্ক করা (ব্রাউজার ডাটা ডিলিট করলেও Firebase থেকে ফিরে আসবে)
+    // Firebase কে Permanent Cloud Store হিসেবে সিঙ্ক করা
     function startRealtimeSync() {
       if (dbSubscribed) return;
       dbSubscribed = true;
@@ -984,18 +988,18 @@
           secrets = cloudList;
           await replaceAllInIndexedDB(cloudList);
           addLog("ppp,info", `Synced ${cloudList.length} user(s) from Firebase Cloud`);
-        } else if (secrets.length > 0) {
-          // যদি আগে লোকালি কিছু থেকে থাকে কিন্তু ক্লাউডে না থাকে, তবে ক্লাউডে ব্যাকআপ পাঠানো
-          await batchSaveSecretsToFirebaseOnly(secrets);
+        } else {
+          secrets = [];
+          await replaceAllInIndexedDB([]);
         }
         updateProgressUI(false);
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`);
+        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
         updateProgressUI(false);
-        setBadgeStatus(`Firebase Error - Local (${secrets.length})`, true);
-        addLog("system,error", "Firebase Sync Error: " + err.message);
+        setBadgeStatus(`Firebase Denied/Error (${secrets.length})`, "err");
+        addLog("system,error", "Firebase Read Error: " + err.message);
         refreshOpenWindows();
       });
 
@@ -1023,29 +1027,7 @@
       });
     }
 
-    async function batchSaveSecretsToFirebaseOnly(normalized) {
-      const CHUNK_SIZE = 1000;
-      let syncedCount = 0;
-      try {
-        for (let i = 0; i < normalized.length; i += CHUNK_SIZE) {
-          const chunk = normalized.slice(i, i + CHUNK_SIZE);
-          const updates = {};
-          for (const rec of chunk) {
-            const key = sanitizeKey(rec.name);
-            if (key) updates["mikrotik/pppSecrets/" + key] = rec;
-          }
-          await db.ref().update(updates);
-          syncedCount += chunk.length;
-        }
-        return { ok: true, syncedCount };
-      } catch (err) {
-        console.error("Firebase write error:", err);
-        addLog("system,error", "Firebase Write Failed: " + err.message);
-        return { ok: false, syncedCount, error: err.message };
-      }
-    }
-
-    // লোকাল স্টোরে সেভ হবার সাথে সাথে Firebase-এ সিঙ্ক করা
+    // Firebase-এ ডাটা সেভ করা এবং লোকাল IndexedDB-তে সিঙ্ক করা
     async function saveNewSecretsWithAutoReject(items, showProgress = false, allowEditName = null) {
       const { accepted, rejectedCommonName, rejectedDuplicateComment } = filterUniqueNonDuplicateSecrets(
         items,
@@ -1073,100 +1055,112 @@
         updatedAt: Date.now()
       }));
 
-      // ধাপ ১: সাথে সাথে মেমরি ও লোকাল স্টোর (IndexedDB)-এ সেভ
-      if (showProgress) updateProgressUI(true, `Saving ${normalized.length} users to local store...`, 20);
-      secrets = [...secrets, ...normalized];
-      await saveBulkToIndexedDB(normalized);
-      refreshOpenWindows();
-
-      // ধাপ ২: সাথে সাথে Firebase Realtime Database-এ Chunked Batch সেভ
-      const CHUNK_SIZE = 1000;
+      const CHUNK_SIZE = 500;
       let syncedCount = 0;
+      const successfullySaved = [];
+
       try {
         for (let i = 0; i < normalized.length; i += CHUNK_SIZE) {
           const chunk = normalized.slice(i, i + CHUNK_SIZE);
           const updates = {};
           for (const rec of chunk) {
             const key = sanitizeKey(rec.name);
-            if (key) updates["mikrotik/pppSecrets/" + key] = rec;
+            updates["mikrotik/pppSecrets/" + key] = rec;
           }
           await db.ref().update(updates);
           syncedCount += chunk.length;
+          successfullySaved.push(...chunk);
+
           if (showProgress) {
-            const pct = 20 + Math.round((syncedCount / normalized.length) * 80);
-            updateProgressUI(true, `Syncing to Firebase Cloud: ${syncedCount} / ${normalized.length}`, pct);
+            const pct = Math.round((syncedCount / normalized.length) * 100);
+            updateProgressUI(true, `Saving to Firebase Cloud: ${syncedCount} / ${normalized.length}`, pct);
           }
         }
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`);
+
+        // Firebase-এ নিশ্চিত হওয়ার পর মেমরি ও লোকাল IndexedDB আপডেট
+        const existingMap = new Map(secrets.map((s) => [s.name, s]));
+        for (const s of successfullySaved) existingMap.set(s.name, s);
+        secrets = Array.from(existingMap.values());
+        await saveBulkToIndexedDB(successfullySaved);
+        refreshOpenWindows();
+
+        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
         if (showProgress) setTimeout(() => updateProgressUI(false), 1200);
-        return { ok: true, addedCount: normalized.length, syncedCount, rejectedCommonName, rejectedDuplicateComment };
+        return { ok: true, addedCount: successfullySaved.length, syncedCount, rejectedCommonName, rejectedDuplicateComment };
       } catch (err) {
-        console.error("Firebase sync error:", err);
-        setBadgeStatus(`Local Saved (${secrets.length}) - Check Firebase Rules`, true);
-        addLog("system,error", "Firebase Sync Warning: " + err.message);
+        console.error("Firebase save error:", err);
+        setBadgeStatus("Firebase Save Failed - Check Rules/Auth", "err");
+        addLog("system,error", "Firebase Save Error: " + err.message);
         if (showProgress) setTimeout(() => updateProgressUI(false), 1500);
-        return { ok: false, addedCount: normalized.length, syncedCount, rejectedCommonName, rejectedDuplicateComment, error: err.message };
+        alert("Firebase-এ ডাটা সেভ হয়নি!\nকারণ: " + err.message + "\n\nFirebase Console -> Realtime Database -> Rules ও Authentication চেক করুন।");
+        return { ok: false, addedCount: 0, syncedCount, rejectedCommonName, rejectedDuplicateComment, error: err.message };
       }
     }
 
-    // বিদ্যমান রেকর্ড আপডেট/Disable/Enable করার জন্য (Local + Firebase সাথে সাথে)
+    // বিদ্যমান রেকর্ড আপডেট/Disable/Enable করার জন্য (Firebase + Local)
     async function updateExistingSecretsInPlace(updatedList, showProgress = false) {
       if (!updatedList.length) return;
-      const mapByName = new Map(updatedList.map((u) => [u.name, { ...u, updatedAt: Date.now() }]));
-      secrets = secrets.map((s) => (mapByName.has(s.name) ? mapByName.get(s.name) : s));
-      await saveBulkToIndexedDB(Array.from(mapByName.values()));
-      refreshOpenWindows();
+      const CHUNK_SIZE = 500;
+      const arr = updatedList.map((u) => ({ ...u, updatedAt: Date.now() }));
 
-      const CHUNK_SIZE = 1000;
-      const arr = Array.from(mapByName.values());
       try {
         for (let i = 0; i < arr.length; i += CHUNK_SIZE) {
           const chunk = arr.slice(i, i + CHUNK_SIZE);
           const updates = {};
           for (const rec of chunk) {
             const key = sanitizeKey(rec.name);
-            if (key) updates["mikrotik/pppSecrets/" + key] = rec;
+            updates["mikrotik/pppSecrets/" + key] = rec;
           }
           await db.ref().update(updates);
           if (showProgress) {
             updateProgressUI(true, `Updating Firebase Cloud: ${Math.min(i + CHUNK_SIZE, arr.length)} / ${arr.length}`, Math.round(((i + chunk.length) / arr.length) * 100));
           }
         }
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`);
+
+        const mapByName = new Map(arr.map((u) => [u.name, u]));
+        secrets = secrets.map((s) => (mapByName.has(s.name) ? mapByName.get(s.name) : s));
+        await saveBulkToIndexedDB(arr);
+        refreshOpenWindows();
+
+        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
         if (showProgress) setTimeout(() => updateProgressUI(false), 1000);
       } catch (err) {
+        setBadgeStatus("Firebase Update Error", "err");
         addLog("system,error", "Update Sync Error: " + err.message);
+        alert("Firebase আপডেট ব্যর্থ: " + err.message);
       }
     }
 
     async function removeMultipleSecretsByNames(namesList, pushToUndo = true) {
       if (!namesList.length) return;
       const nameSet = new Set(namesList);
-      if (pushToUndo) {
-        const removedItems = secrets.filter((s) => nameSet.has(s.name));
-        undoStack.push(...removedItems);
-      }
+      const removedItems = secrets.filter((s) => nameSet.has(s.name));
 
-      secrets = secrets.filter((s) => !nameSet.has(s.name));
-      namesList.forEach((n) => selectedNames.delete(n));
-      await deleteNamesFromIndexedDB(namesList);
-      refreshOpenWindows();
-
-      const CHUNK_SIZE = 1000;
+      const CHUNK_SIZE = 500;
       try {
         for (let i = 0; i < namesList.length; i += CHUNK_SIZE) {
           const chunk = namesList.slice(i, i + CHUNK_SIZE);
           const updates = {};
           for (const n of chunk) {
             const key = sanitizeKey(n);
-            if (key) updates["mikrotik/pppSecrets/" + key] = null;
+            updates["mikrotik/pppSecrets/" + key] = null;
           }
           await db.ref().update(updates);
         }
-        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`);
+
+        if (pushToUndo) {
+          undoStack.push(...removedItems);
+        }
+        secrets = secrets.filter((s) => !nameSet.has(s.name));
+        namesList.forEach((n) => selectedNames.delete(n));
+        await deleteNamesFromIndexedDB(namesList);
+        refreshOpenWindows();
+        setBadgeStatus(`Firebase Cloud Saved (${secrets.length})`, "ok");
       } catch (err) {
         console.error("Batch delete error:", err);
-        addLog("system,error", "Cloud Delete Warning: " + err.message);
+        setBadgeStatus("Firebase Delete Error", "err");
+        addLog("system,error", "Cloud Delete Error: " + err.message);
+        alert("Firebase থেকে ডিলিট করতে সমস্যা হয়েছে: " + err.message);
       }
     }
 
@@ -1192,20 +1186,21 @@
       }
 
       const newProf = { name: nameVal, rateLimit: rateVal };
-      profiles = [...profiles, newProf];
-      await saveProfilesToLocalAndIDB(profiles);
-      populateProfileSelectOptions();
-      renderProfilesTable();
 
       try {
         await db.ref("mikrotik/profiles/" + sanitizeKey(nameVal)).set(newProf);
-        setBadgeStatus(`Profile ${nameVal} Cloud Saved`);
+        profiles = [...profiles, newProf];
+        await saveProfilesToLocalAndIDB(profiles);
+        populateProfileSelectOptions();
+        renderProfilesTable();
+        setBadgeStatus(`Profile ${nameVal} Cloud Saved`, "ok");
+        addLog("ppp,info", `New profile added: ${nameVal} (${rateVal})`);
+        closeProfileModal();
       } catch (err) {
-        addLog("system,error", "Profile Firebase Sync Warning: " + err.message);
+        setBadgeStatus("Profile Save Error", "err");
+        addLog("system,error", "Profile Firebase Error: " + err.message);
+        alert("Profile Firebase-এ সেভ হয়নি: " + err.message);
       }
-
-      addLog("ppp,info", `New profile added: ${nameVal} (${rateVal})`);
-      closeProfileModal();
     }
 
     function populateProfileSelectOptions(selectedVal = null) {
@@ -1299,10 +1294,12 @@
           }
 
           const res = await saveNewSecretsWithAutoReject(parsedSecrets, true);
+          if (!res.ok) return;
+
           const totalRejected = res.rejectedCommonName + res.rejectedDuplicateComment;
           addLog("ppp,info", `Excel imported ${res.addedCount} new users, auto-rejected ${totalRejected} duplicates (Total: ${secrets.length})`);
           alert(
-            `সফলভাবে ${res.addedCount} জন নতুন ইউজার Firebase ও লোকাল স্টোরে সেভ হয়েছে!\n` +
+            `সফলভাবে ${res.addedCount} জন নতুন ইউজার Firebase Cloud-এ সেভ হয়েছে!\n` +
             `অটো-রিজেক্ট (কমন Name): ${res.rejectedCommonName}\n` +
             `অটো-রিজেক্ট (একই Name + Comment): ${res.rejectedDuplicateComment}\n` +
             `মোট স্থায়ী ইউজার: ${secrets.length}`
@@ -1802,21 +1799,24 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         disabled: document.getElementById("mDisabled").checked ? "yes" : "no"
       };
 
+      const dupCheck = filterUniqueNonDuplicateSecrets([item], secrets, { allowEditName: editingOriginalName });
+      if (!dupCheck.accepted.length) {
+        alert(`"${nameVal}" Name বা একই Name+Comment আগে থেকেই থাকায় অটো-রিজেক্ট করা হয়েছে!`);
+        return;
+      }
+
       if (editingOriginalName) {
         await removeMultipleSecretsByNames([editingOriginalName], false);
       }
 
-      const res = await saveNewSecretsWithAutoReject([item], false);
-      if (res.addedCount === 0) {
-        alert(`"${nameVal}" Name বা একই Name+Comment আগে থেকেই থাকায় অটো-রিজেক্ট করা হয়েছে!`);
-        return;
-      }
+      const res = await saveNewSecretsWithAutoReject([item], false, editingOriginalName);
+      if (!res.ok) return;
 
       selectedNames.clear();
       selectedNames.add(item.name);
       openWindow("ppp");
       renderPPPTable();
-      addLog("ppp,info", `secret ${item.name} saved to Local + Firebase`);
+      addLog("ppp,info", `secret ${item.name} saved to Firebase Cloud`);
       closeSecretModal();
     }
 
@@ -1892,10 +1892,14 @@ Paste multiple 'add comment=...' lines below and press Enter or click Run.
         appendTerm(`Parsing ${parsed.length} entry(s) with auto-duplicate check...`, "#ffff55");
         openWindow("ppp");
         const res = await saveNewSecretsWithAutoReject(parsed, parsed.length > 200);
+        if (!res.ok) {
+          appendTerm(`Save failed: ${res.error || "Firebase error"}`, "#ff5555");
+          return;
+        }
         renderPPPTable();
         const rejectedTotal = res.rejectedCommonName + res.rejectedDuplicateComment;
         appendTerm(
-          `Saved ${res.addedCount} new secret(s) to Local + Firebase (${res.syncedCount} synced). ` +
+          `Saved ${res.addedCount} new secret(s) to Firebase Cloud (${res.syncedCount} synced). ` +
           `Auto-rejected: ${rejectedTotal} (Common Name: ${res.rejectedCommonName}, Duplicate Name+Comment: ${res.rejectedDuplicateComment}). Total: ${secrets.length}.`,
           "#55ff55"
         );
