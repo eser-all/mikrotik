@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - PPP Secret & Terminal</title>
+  <title>WinBox Web Studio - Permanent Firebase Storage</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -35,7 +35,7 @@
       overflow: hidden;
     }
 
-    /* Login Page */
+    /* Login Screen */
     #loginScreen {
       position: fixed;
       inset: 0;
@@ -225,6 +225,23 @@
       overflow: hidden;
     }
 
+    /* Minimized Windows Dock */
+    .minimized-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #e2e2e2;
+      border-top: 1px solid var(--win-border-dark);
+      padding: 3px 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      z-index: 900;
+    }
+    .minimized-dock:empty { display: none; }
+
+    /* Floating Windows */
     .win-window {
       position: absolute;
       background: var(--win-bg);
@@ -235,9 +252,19 @@
       box-shadow: 2px 2px 8px rgba(0,0,0,0.35);
       display: flex;
       flex-direction: column;
-      min-width: 340px;
-      min-height: 220px;
+      min-width: 300px;
+      min-height: 180px;
     }
+    .win-window.maximized {
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      height: calc(100% - 28px) !important;
+    }
+    .win-window.minimized {
+      display: none !important;
+    }
+
     .win-titlebar {
       background: var(--title-active);
       color: #fff;
@@ -249,6 +276,10 @@
       align-items: center;
       cursor: move;
       height: 22px;
+    }
+    .win-controls {
+      display: flex;
+      gap: 2px;
     }
     .win-ctrl-btn {
       width: 16px;
@@ -419,11 +450,6 @@
       display: flex;
       justify-content: space-between;
     }
-
-    @media (max-width: 720px) {
-      .sidebar { width: 125px; }
-      .win-window { left: 6px !important; top: 6px !important; width: calc(100% - 12px) !important; }
-    }
   </style>
 </head>
 <body>
@@ -437,19 +463,16 @@
       </div>
       <form class="login-body" onsubmit="handleLogin(event)">
         <div id="loginError" class="login-error"></div>
-
         <div class="login-field">
           <label for="loginEmail">Email:</label>
           <input id="loginEmail" type="email" class="win-input" required placeholder="admin@example.com" />
         </div>
-
         <div class="login-field">
           <label for="loginPassword">Password:</label>
           <input id="loginPassword" type="password" class="win-input" required placeholder="••••••••" />
         </div>
-
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
-          <span style="font-size:11px;color:#444;">Firebase Auth Protected</span>
+          <span style="font-size:11px;color:#444;">Permanent Firebase DB</span>
           <button type="submit" class="win-btn" style="padding:3px 14px;font-weight:bold;">Connect / Login</button>
         </div>
       </form>
@@ -471,14 +494,14 @@
         <button id="safeModeBtn" class="win-btn" onclick="toggleSafeMode()">Safe Mode</button>
         <span>Session:</span>
         <span class="status-box" id="sessionName">admin@MikroTik</span>
-        <span id="dbBadge" class="db-pill">Firebase: mikrotik-edd0c</span>
+        <span id="dbBadge" class="db-pill">Firebase Saved: mikrotik-edd0c</span>
         <button class="win-btn" onclick="handleLogout()">Logout</button>
       </div>
       <div class="toolbar-right">
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">13:49:00</span>
+        <span class="status-box" id="liveTime">14:04:00</span>
       </div>
     </div>
 
@@ -488,7 +511,10 @@
       </div>
 
       <div class="sidebar" id="sidebarMenu"></div>
-      <div class="workspace" id="workspace"></div>
+
+      <div class="workspace" id="workspace">
+        <div class="minimized-dock" id="minimizedDock"></div>
+      </div>
     </div>
   </div>
 
@@ -505,10 +531,8 @@
         <div class="form-grid">
           <label>Name:</label>
           <input class="win-input" id="mName" required placeholder="em385" />
-
           <label>Password:</label>
           <input class="win-input" id="mPassword" required placeholder="385385" />
-
           <label>Service:</label>
           <select class="win-input" id="mService">
             <option value="pppoe" selected>pppoe</option>
@@ -516,7 +540,6 @@
             <option value="l2tp">l2tp</option>
             <option value="pptp">pptp</option>
           </select>
-
           <label>Profile:</label>
           <select class="win-input" id="mProfile">
             <option value="23MBps">23MBps</option>
@@ -524,10 +547,8 @@
             <option value="25Mbps">25Mbps</option>
             <option value="default">default</option>
           </select>
-
           <label>Comment:</label>
           <input class="win-input" id="mComment" placeholder="Customer Name, Mobile, Date, Bill" />
-
           <label>Status:</label>
           <div>
             <label style="text-align:left;display:inline-flex;align-items:center;gap:5px;">
@@ -598,7 +619,7 @@
     let zCounter = 10;
     let dbSubscribed = false;
     let systemLogs = [
-      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized for mikrotik-edd0c" }
+      { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized (Permanent Firebase DB)" }
     ];
 
     auth.onAuthStateChanged((user) => {
@@ -636,6 +657,7 @@
       await auth.signOut();
     }
 
+    // Permanent Firebase Realtime Database save & sync
     function startRealtimeSync() {
       if (dbSubscribed) return;
       dbSubscribed = true;
@@ -651,7 +673,15 @@
 
     async function upsertSecret(item) {
       const safeKey = item.name.replace(/[.#$/\[\]]/g, "_");
-      await db.ref("mikrotik/pppSecrets/" + safeKey).set(item);
+      await db.ref("mikrotik/pppSecrets/" + safeKey).set({
+        name: item.name,
+        password: item.password,
+        service: item.service || "pppoe",
+        profile: item.profile || "default",
+        disabled: item.disabled === "yes" ? "yes" : "no",
+        comment: item.comment || "",
+        updatedAt: Date.now()
+      });
     }
 
     async function removeSecretByName(name) {
@@ -730,7 +760,8 @@
       if (el) el.classList.add("selected");
 
       if (id === "exit") {
-        document.getElementById("workspace").innerHTML = "";
+        document.querySelectorAll(".win-window").forEach((w) => w.remove());
+        document.getElementById("minimizedDock").innerHTML = "";
         return;
       }
       if (id === "newwinbox") {
@@ -753,6 +784,7 @@
       let offsetX = 0, offsetY = 0, dragging = false;
       bar.addEventListener("mousedown", (e) => {
         if (e.target.classList.contains("win-ctrl-btn")) return;
+        if (winEl.classList.contains("maximized")) return;
         dragging = true;
         bringToFront(winEl);
         offsetX = e.clientX - winEl.offsetLeft;
@@ -767,13 +799,63 @@
       document.addEventListener("mouseup", () => { dragging = false; });
     }
 
+    function minimizeWindow(type, title) {
+      const win = document.getElementById("win-" + type);
+      if (!win) return;
+      win.classList.add("minimized");
+      const dock = document.getElementById("minimizedDock");
+      if (!document.getElementById("dock-btn-" + type)) {
+        const btn = document.createElement("button");
+        btn.className = "win-btn";
+        btn.id = "dock-btn-" + type;
+        btn.textContent = `🗗 ${title}`;
+        btn.onclick = () => restoreFromMinimize(type);
+        dock.appendChild(btn);
+      }
+    }
+
+    function restoreFromMinimize(type) {
+      const win = document.getElementById("win-" + type);
+      if (win) {
+        win.classList.remove("minimized");
+        bringToFront(win);
+      }
+      const dockBtn = document.getElementById("dock-btn-" + type);
+      if (dockBtn) dockBtn.remove();
+    }
+
+    function toggleMaximizeWindow(type) {
+      const win = document.getElementById("win-" + type);
+      if (!win) return;
+      win.classList.remove("minimized");
+      const dockBtn = document.getElementById("dock-btn-" + type);
+      if (dockBtn) dockBtn.remove();
+      win.classList.toggle("maximized");
+      bringToFront(win);
+    }
+
+    function winTitleControls(type, label) {
+      return `
+        <div class="win-controls">
+          <button class="win-ctrl-btn" title="Minimize" onclick="minimizeWindow('${type}', '${escapeJs(label)}')">_</button>
+          <button class="win-ctrl-btn" title="Maximize / Full Page" onclick="toggleMaximizeWindow('${type}')">□</button>
+          <button class="win-ctrl-btn" title="Close" onclick="closeWindow('${type}')">×</button>
+        </div>
+      `;
+    }
+
     function openWindow(type) {
       const existing = document.getElementById("win-" + type);
       if (existing) {
+        existing.classList.remove("minimized");
+        const dockBtn = document.getElementById("dock-btn-" + type);
+        if (dockBtn) dockBtn.remove();
         bringToFront(existing);
         refreshOpenWindows();
         return;
       }
+
+      const dock = document.getElementById("minimizedDock");
       const ws = document.getElementById("workspace");
       const win = document.createElement("div");
       win.className = "win-window";
@@ -782,30 +864,30 @@
       win.addEventListener("mousedown", () => bringToFront(win));
 
       if (type === "ppp") {
-        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "740px"; win.style.height = "400px";
+        win.style.left = "16px"; win.style.top = "14px"; win.style.width = "740px"; win.style.height = "390px";
         win.innerHTML = buildPPPWindowHTML();
       } else if (type === "terminal") {
-        win.style.left = "60px"; win.style.top = "60px"; win.style.width = "700px"; win.style.height = "360px";
+        win.style.left = "60px"; win.style.top = "60px"; win.style.width = "700px"; win.style.height = "350px";
         win.innerHTML = buildTerminalWindowHTML();
       } else if (type === "log") {
-        win.style.left = "45px"; win.style.top = "45px"; win.style.width = "620px"; win.style.height = "310px";
+        win.style.left = "45px"; win.style.top = "45px"; win.style.width = "620px"; win.style.height = "300px";
         win.innerHTML = buildLogWindowHTML();
       } else {
         const item = SIDEBAR_ITEMS.find((x) => x.id === type) || { label: type.toUpperCase() };
-        win.style.left = "40px"; win.style.top = "35px"; win.style.width = "500px"; win.style.height = "260px";
+        win.style.left = "40px"; win.style.top = "35px"; win.style.width = "500px"; win.style.height = "250px";
         win.innerHTML = `
-          <div class="win-titlebar">
+          <div class="win-titlebar" ondblclick="toggleMaximizeWindow('${type}')">
             <span>${item.label}</span>
-            <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('${type}')">×</button></div>
+            ${winTitleControls(type, item.label)}
           </div>
           <div class="win-body">
             <div class="table-container" style="padding:10px;">
               <p style="margin:0 0 6px;"><b>${item.label}</b> module ready.</p>
-              <p style="margin:0;">Use <b>PPP</b> to view secrets and <b>New Terminal</b> to run commands.</p>
+              <p style="margin:0;">Use Minimize (_), Maximize (□) or Close (×) from the titlebar.</p>
             </div>
           </div>`;
       }
-      ws.appendChild(win);
+      ws.insertBefore(win, dock);
       makeDraggable(win);
       refreshOpenWindows();
     }
@@ -813,13 +895,15 @@
     function closeWindow(type) {
       const el = document.getElementById("win-" + type);
       if (el) el.remove();
+      const dockBtn = document.getElementById("dock-btn-" + type);
+      if (dockBtn) dockBtn.remove();
     }
 
     function buildPPPWindowHTML() {
       return `
-        <div class="win-titlebar">
+        <div class="win-titlebar" ondblclick="toggleMaximizeWindow('ppp')">
           <span>PPP &lt;admin@MikroTik&gt;</span>
-          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('ppp')">×</button></div>
+          ${winTitleControls("ppp", "PPP")}
         </div>
         <div class="win-body">
           <div class="win-tabs">
@@ -846,7 +930,7 @@
                 <tbody id="pppSecretsTbody"></tbody>
               </table>
             </div>
-            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase DB: mikrotik/pppSecrets</span></div>
+            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Saved Permanently in Firebase</span></div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
             <div class="table-container">
@@ -878,9 +962,9 @@
 
     function buildTerminalWindowHTML() {
       return `
-        <div class="win-titlebar">
+        <div class="win-titlebar" ondblclick="toggleMaximizeWindow('terminal')">
           <span>Terminal - admin@MikroTik</span>
-          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('terminal')">×</button></div>
+          ${winTitleControls("terminal", "Terminal")}
         </div>
         <div class="win-body" style="padding:2px;">
           <div class="win-subbar" style="padding:2px 4px;margin-bottom:2px;">
@@ -889,8 +973,8 @@
             <button class="win-btn" onclick="executeTerminalCommand('/ppp secret print')">/ppp secret print</button>
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
-          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase: mikrotik-edd0c)
-Paste 'add comment=...' lines below and press Enter or click Run.
+          <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Permanent Firebase Storage)
+Paste multiple 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
             <span class="term-prompt">[admin@MikroTik] /ppp secret&gt;</span>
@@ -902,9 +986,9 @@ Paste 'add comment=...' lines below and press Enter or click Run.
 
     function buildLogWindowHTML() {
       return `
-        <div class="win-titlebar">
+        <div class="win-titlebar" ondblclick="toggleMaximizeWindow('log')">
           <span>Log</span>
-          <div class="win-controls"><button class="win-ctrl-btn" onclick="closeWindow('log')">×</button></div>
+          ${winTitleControls("log", "Log")}
         </div>
         <div class="win-body">
           <div class="table-container">
@@ -1010,7 +1094,7 @@ Paste 'add comment=...' lines below and press Enter or click Run.
         await removeSecretByName(editingOriginalName);
       }
       await upsertSecret(item);
-      addLog("ppp,info", `secret ${item.name} saved`);
+      addLog("ppp,info", `secret ${item.name} saved to Firebase`);
       closeSecretModal();
     }
 
@@ -1019,7 +1103,7 @@ Paste 'add comment=...' lines below and press Enter or click Run.
       const target = secrets.find((s) => s.name === selectedSecretName);
       if (target) undoStack.push(target);
       await removeSecretByName(selectedSecretName);
-      addLog("ppp,info", `secret ${selectedSecretName} removed`);
+      addLog("ppp,info", `secret ${selectedSecretName} removed from Firebase`);
       selectedSecretName = null;
     }
 
@@ -1072,8 +1156,8 @@ Paste 'add comment=...' lines below and press Enter or click Run.
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
         for (const item of parsed) await upsertSecret(item);
-        appendTerm(`Stored ${parsed.length} PPP secret(s) in Firebase & updated PPP Secrets.`, "#55ff55");
-        addLog("ppp,info", `${parsed.length} secret(s) stored via Terminal`);
+        appendTerm(`Saved ${parsed.length} secret(s) permanently to Firebase & updated PPP Secrets.`, "#55ff55");
+        addLog("ppp,info", `${parsed.length} secret(s) saved to Firebase via Terminal`);
         openWindow("ppp");
         return;
       }
