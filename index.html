@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinBox Web Studio - Login & RouterOS Manager</title>
+  <title>WinBox Web Studio - PPP Secret & Terminal</title>
   <style>
     :root {
       --win-bg: #f0f0f0;
@@ -35,7 +35,7 @@
       overflow: hidden;
     }
 
-    /* Login Screen Overlay */
+    /* Login Page */
     #loginScreen {
       position: fixed;
       inset: 0;
@@ -66,12 +66,8 @@
       justify-content: space-between;
       align-items: center;
     }
-    .login-body {
-      padding: 14px;
-    }
-    .login-field {
-      margin-bottom: 10px;
-    }
+    .login-body { padding: 14px; }
+    .login-field { margin-bottom: 10px; }
     .login-field label {
       display: block;
       margin-bottom: 4px;
@@ -89,7 +85,7 @@
       user-select: text;
     }
 
-    /* App Wrapper (Hidden until logged in) */
+    /* Main WinBox App */
     #appWrapper {
       display: none;
       flex: 1;
@@ -97,7 +93,6 @@
       height: 100%;
       overflow: hidden;
     }
-
     .top-menubar {
       background: var(--win-bg);
       border-bottom: 1px solid var(--win-border-dark);
@@ -107,14 +102,8 @@
       align-items: center;
       height: 22px;
     }
-    .top-menubar span {
-      cursor: pointer;
-      padding: 1px 4px;
-    }
-    .top-menubar span:hover {
-      background: var(--selection-bg);
-      color: #fff;
-    }
+    .top-menubar span { cursor: pointer; padding: 1px 4px; }
+    .top-menubar span:hover { background: var(--selection-bg); color: #fff; }
 
     .top-toolbar {
       background: var(--win-bg);
@@ -218,14 +207,8 @@
       font-size: 11.5px;
       height: 22px;
     }
-    .menu-item:hover {
-      background: #dce8fc;
-      border-color: #7da2ce;
-    }
-    .menu-item.selected {
-      background: var(--selection-bg);
-      color: #fff;
-    }
+    .menu-item:hover { background: #dce8fc; border-color: #7da2ce; }
+    .menu-item.selected { background: var(--selection-bg); color: #fff; }
     .menu-left {
       display: flex;
       align-items: center;
@@ -233,11 +216,7 @@
       overflow: hidden;
       white-space: nowrap;
     }
-    .menu-sep {
-      height: 1px;
-      background: #cfcfcf;
-      margin: 3px 4px;
-    }
+    .menu-sep { height: 1px; background: #cfcfcf; margin: 3px 4px; }
 
     .workspace {
       flex: 1;
@@ -460,7 +439,7 @@
         <div id="loginError" class="login-error"></div>
 
         <div class="login-field">
-          <label for="loginEmail">Email / Login ID:</label>
+          <label for="loginEmail">Email:</label>
           <input id="loginEmail" type="email" class="win-input" required placeholder="admin@example.com" />
         </div>
 
@@ -481,8 +460,8 @@
   <div id="appWrapper">
     <div class="top-menubar">
       <span onclick="openWindow('ppp')">Session</span>
-      <span onclick="openWindow('firebase')">Settings</span>
       <span onclick="openWindow('terminal')">Terminal</span>
+      <span onclick="openWindow('log')">Log</span>
     </div>
 
     <div class="top-toolbar">
@@ -499,7 +478,7 @@
         <span>Date:</span>
         <span class="status-box" id="liveDate">Dec/04/2026</span>
         <span>Time:</span>
-        <span class="status-box" id="liveTime">13:34:00</span>
+        <span class="status-box" id="liveTime">13:49:00</span>
       </div>
     </div>
 
@@ -570,7 +549,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
   <script>
-    // Your Firebase Configuration
     const firebaseConfig = {
       apiKey: "AIzaSyB8RRvFn-fPAVtM07NyO2_Nl7Lcbd2HHVY",
       authDomain: "mikrotik-edd0c.firebaseapp.com",
@@ -623,7 +601,6 @@
       { time: nowTimeStr(), topics: "system,info", message: "WinBox Web initialized for mikrotik-edd0c" }
     ];
 
-    // Auth State Listener
     auth.onAuthStateChanged((user) => {
       if (user) {
         document.getElementById("loginScreen").style.display = "none";
@@ -647,11 +624,10 @@
       errBox.style.display = "none";
       const email = document.getElementById("loginEmail").value.trim();
       const pass = document.getElementById("loginPassword").value;
-
       try {
         await auth.signInWithEmailAndPassword(email, pass);
       } catch (err) {
-        errBox.textContent = err.message || "Login failed. Check Email/Password.";
+        errBox.textContent = err.message || "Login failed.";
         errBox.style.display = "block";
       }
     }
@@ -669,7 +645,7 @@
         refreshOpenWindows();
       }, (err) => {
         console.error(err);
-        addLog("system,error", "Firebase DB read error: " + err.message);
+        addLog("system,error", "Firebase DB error: " + err.message);
       });
     }
 
@@ -825,7 +801,7 @@
           <div class="win-body">
             <div class="table-container" style="padding:10px;">
               <p style="margin:0 0 6px;"><b>${item.label}</b> module ready.</p>
-              <p style="margin:0;">Use <b>PPP</b> to manage secrets and <b>New Terminal</b> to upload or export commands.</p>
+              <p style="margin:0;">Use <b>PPP</b> to view secrets and <b>New Terminal</b> to run commands.</p>
             </div>
           </div>`;
       }
@@ -870,7 +846,7 @@
                 <tbody id="pppSecretsTbody"></tbody>
               </table>
             </div>
-            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase Sync Active</span></div>
+            <div class="win-footer-bar"><span id="pppCountText">0 items</span><span>Firebase DB: mikrotik/pppSecrets</span></div>
           </div>
           <div id="ppp-tab-profiles" style="display:none;flex:1;overflow:auto;">
             <div class="table-container">
@@ -914,7 +890,7 @@
             <button class="win-btn" onclick="clearTermScreen()">Clear</button>
           </div>
           <div class="term-screen" id="termScreen">MikroTik RouterOS Terminal Ready (Firebase: mikrotik-edd0c)
-Paste 'add comment=...' lines below and press Enter.
+Paste 'add comment=...' lines below and press Enter or click Run.
 </div>
           <div class="term-input-bar">
             <span class="term-prompt">[admin@MikroTik] /ppp secret&gt;</span>
@@ -1096,8 +1072,8 @@ Paste 'add comment=...' lines below and press Enter.
       const parsed = parseMikrotikCommands(cmd);
       if (parsed.length > 0) {
         for (const item of parsed) await upsertSecret(item);
-        appendTerm(`Saved ${parsed.length} secret(s) to Firebase.`, "#55ff55");
-        addLog("ppp,info", `${parsed.length} secret(s) uploaded via Terminal`);
+        appendTerm(`Stored ${parsed.length} PPP secret(s) in Firebase & updated PPP Secrets.`, "#55ff55");
+        addLog("ppp,info", `${parsed.length} secret(s) stored via Terminal`);
         openWindow("ppp");
         return;
       }
